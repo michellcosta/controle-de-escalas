@@ -30,6 +30,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -54,6 +56,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.controleescalas.app.ui.components.DisponibilidadeCard
 import com.controleescalas.app.ui.components.AppCard
+import com.controleescalas.app.ui.components.AppButton
 import com.controleescalas.app.ui.components.SectionHeader
 import com.controleescalas.app.ui.theme.*
 import com.controleescalas.app.ui.viewmodels.DisponibilidadeViewModel
@@ -154,13 +157,19 @@ fun DriverAppScaffold(
             popExitTransition = { fadeOut(tween(Duracao.Press, easing = MovEaseOut)) }
         ) {
             composable(DriverNavItem.Home.route) {
+                val quinzenaHomeViewModel: QuinzenaViewModel = viewModel()
                 DriverHomeContent(
                     motoristaId = motoristaId,
                     baseId = baseId,
                     viewModel = viewModel,
                     onConfirmarChamada = {
                         viewModel.confirmarChamada(motoristaId, baseId)
-                    }
+                    },
+                    quinzenaViewModel = quinzenaHomeViewModel,
+                    espacoInferior = paddingValues.calculateBottomPadding(),
+                    onQuinzena = { navController.navigate("driver_quinzena") },
+                    onDevolucao = { navController.navigate("driver_devolucao") },
+                    onIdentificacao = { navController.navigate("driver_identificacao") }
                 )
             }
             
@@ -375,7 +384,7 @@ fun DriverBottomNavigationBar(navController: NavHostController) {
                         label = "weight"
                     )
                     val animatedColor by animateColorAsState(
-                        targetValue = if (isSelected) MeliBlue else TextGrayLightMode,
+                        targetValue = if (isSelected) TextBlack else TextGrayLightMode,
                         label = "color"
                     )
                     val animatedScale by animateFloatAsState(
@@ -391,7 +400,7 @@ fun DriverBottomNavigationBar(navController: NavHostController) {
                             .padding(horizontal = 2.dp)
                             .clip(CircleShape)
                             .background(
-                                color = if (isSelected) MeliBlue.copy(alpha = 0.08f)
+                                color = if (isSelected) MeliYellow
                                 else Color.Transparent
                             )
                             .clickable {
@@ -448,8 +457,17 @@ fun DriverHomeContent(
     motoristaId: String,
     baseId: String,
     viewModel: com.controleescalas.app.ui.viewmodels.DriverViewModel,
-    onConfirmarChamada: (() -> Unit)? = null
+    onConfirmarChamada: (() -> Unit)? = null,
+    quinzenaViewModel: QuinzenaViewModel? = null,
+    espacoInferior: androidx.compose.ui.unit.Dp = 100.dp,
+    onQuinzena: () -> Unit = {},
+    onDevolucao: () -> Unit = {},
+    onIdentificacao: () -> Unit = {}
 ) {
+    val minhaQuinzena by (quinzenaViewModel?.minhaQuinzena ?: kotlinx.coroutines.flow.MutableStateFlow(null)).collectAsState()
+    LaunchedEffect(baseId, motoristaId) {
+        quinzenaViewModel?.carregarMinhaQuinzena(baseId, motoristaId)
+    }
     val escalaInfo by viewModel.escalaInfo.collectAsState()
     val statusInfo by viewModel.statusInfo.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
@@ -470,7 +488,7 @@ fun DriverHomeContent(
         modifier = Modifier
             .fillMaxSize()
     ) {
-        PremiumBackground(modifier = Modifier.fillMaxSize()) {
+        PremiumBackground(modifier = Modifier.fillMaxSize(), faixaAmarela = true) {
                 if (isLoading) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(
@@ -478,32 +496,64 @@ fun DriverHomeContent(
                         )
                     }
                 } else {
+                    val estado = statusInfo?.estado
+                    val chamado = estado == "CARREGANDO" || estado == "IR_ESTACIONAMENTO"
+                    val confirmado = statusInfo?.confirmadoEm != null
+                    val acao: Pair<String, () -> Unit>? = when {
+                        escalaInfo == null -> null
+                        chamado && !confirmado -> "Entendi" to { viewModel.confirmarChamada(motoristaId, baseId) }
+                        estado == "CARREGANDO" && confirmado -> "Concluir carregamento" to { viewModel.concluirCarregamento(motoristaId, baseId) }
+                        else -> null
+                    }
+
+                    Box(modifier = Modifier.fillMaxSize()) {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
-                            .padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 120.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                            .padding(
+                                start = 16.dp, top = 8.dp, end = 16.dp,
+                                bottom = espacoInferior + if (acao != null) 88.dp else 24.dp
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        // STATUS PRINCIPAL - Destaque
-                    if (escalaInfo != null) {
-                        StatusCard(
-                            statusInfo = statusInfo,
-                            onConfirmarChamada = {
-                                viewModel.confirmarChamada(motoristaId, baseId)
-                            },
-                            onConcluirCarregamento = {
-                                viewModel.concluirCarregamento(motoristaId, baseId)
-                            }
+                        if (escalaInfo != null) {
+                            StatusCard(statusInfo = statusInfo, mostrarBotoes = false)
+                        }
+                        EscalaCompactCard(escalaInfo = escalaInfo)
+                        AtalhosMotorista(
+                            onQuinzena = onQuinzena,
+                            onDevolucao = onDevolucao,
+                            onIdentificacao = onIdentificacao
                         )
+                        if (quinzenaViewModel != null) {
+                            ResumoQuinzenaCard(quinzena = minhaQuinzena, onVerDetalhes = onQuinzena)
+                        }
                     }
 
-                    // ESCALA DO DIA - Compacta
-                    EscalaCompactCard(escalaInfo = escalaInfo)
+                    // Botão de ação fixo, onde o polegar alcança (acima do menu)
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = acao != null,
+                        enter = androidx.compose.animation.slideInVertically { it } + androidx.compose.animation.fadeIn(),
+                        exit = androidx.compose.animation.slideOutVertically { it } + androidx.compose.animation.fadeOut(),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(start = 16.dp, end = 16.dp, bottom = espacoInferior + 12.dp)
+                    ) {
+                        acao?.let { (texto, onClick) ->
+                            AppButton(
+                                text = texto,
+                                onClick = onClick,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .shadow(6.dp, RoundedCornerShape(12.dp))
+                            )
+                        }
+                    }
+                    }
                 }
             }
-        }
-        
+
         error?.let { errorMessage ->
             Snackbar(
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 100.dp, start = 16.dp, end = 16.dp),
@@ -550,13 +600,13 @@ fun DriverAvailabilityScreen(
         modifier = Modifier
             .fillMaxSize()
     ) {
-        PremiumBackground(modifier = Modifier.fillMaxSize()) {
+        PremiumBackground(modifier = Modifier.fillMaxSize(), faixaAmarela = true) {
             Column(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 120.dp)
+                    .padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 120.dp)
             ) {
                 // Card de disponibilidade POR TURNO (sempre visível)
                 DisponibilidadeCard(

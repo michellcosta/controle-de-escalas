@@ -43,6 +43,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.controleescalas.app.ui.theme.MeliBlue
 import com.controleescalas.app.ui.theme.CardBorderLight
+import com.controleescalas.app.ui.theme.MeliYellow
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import com.controleescalas.app.ui.theme.pressionar
 import com.controleescalas.app.ui.theme.TextBlack
 import com.controleescalas.app.ui.theme.TextGray
@@ -60,12 +65,27 @@ import java.util.*
 @Composable
 fun PremiumBackground(
     modifier: Modifier = Modifier,
+    faixaAmarela: Boolean = false,
     content: @Composable () -> Unit
 ) {
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(Color(0xFFF5F5F5))
+            .then(
+                // O amarelo do topo desce atrás do primeiro card, com a base
+                // arredondada, em vez de terminar numa linha reta
+                if (faixaAmarela) Modifier.drawBehind {
+                    val altura = 44.dp.toPx()
+                    val raio = 24.dp.toPx()
+                    drawRoundRect(
+                        color = MeliYellow,
+                        topLeft = Offset(0f, -raio),
+                        size = Size(size.width, altura + raio),
+                        cornerRadius = CornerRadius(raio, raio)
+                    )
+                } else Modifier
+            )
     ) {
         content()
     }

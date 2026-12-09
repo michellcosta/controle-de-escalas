@@ -328,7 +328,7 @@ fun PremiumBottomNavigationBar(navController: NavHostController) {
                         label = "weight"
                     )
                     val animatedColor by animateColorAsState(
-                        targetValue = if (isSelected) MeliBlue else TextGrayLightMode,
+                        targetValue = if (isSelected) TextBlack else TextGrayLightMode,
                         label = "color"
                     )
                     val animatedScale by animateFloatAsState(
@@ -344,7 +344,7 @@ fun PremiumBottomNavigationBar(navController: NavHostController) {
                             .padding(horizontal = 2.dp)
                             .clip(CircleShape)
                             .background(
-                                color = if (isSelected) MeliBlue.copy(alpha = 0.08f)
+                                color = if (isSelected) MeliYellow
                                 else Color.Transparent
                             )
                             .clickable {

@@ -11,6 +11,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.LocalParking
+import androidx.compose.material.icons.filled.LocalShipping
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.foundation.clickable
+import com.controleescalas.app.data.models.QuinzenaMotorista
 import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocationOn
@@ -246,103 +255,157 @@ fun DriverHomeScreen(
     }
 }
 
+/** Etapas do dia do motorista, na ordem em que acontecem no galpão. */
+private val etapasDoDia = listOf("A caminho", "Cheguei", "Estacionamento", "Carregando", "Concluído")
+
+private fun etapaAtual(estado: String?): Int = when (estado?.trim()?.uppercase()) {
+    "CHEGUEI" -> 1
+    "IR_ESTACIONAMENTO", "ESTACIONAMENTO", "PROXIMO" -> 2
+    "CARREGANDO" -> 3
+    "CONCLUIDO" -> 4
+    else -> 0
+}
+
+/** Mensagens padrão antigas são trocadas por um texto que diz o próximo passo. */
+private fun mensagemDoStatus(estado: String?, mensagem: String?): String {
+    val m = mensagem?.trim().orEmpty()
+    val padrao = m.isBlank() ||
+        m.startsWith("Aguardando instru", ignoreCase = true) ||
+        m.startsWith("Você está escalado", ignoreCase = true) ||
+        m.startsWith("Você foi escalado", ignoreCase = true)
+    if (!padrao) return m
+    return when (estado?.trim()?.uppercase()) {
+        "CHEGUEI" -> "Você chegou. Aguarde a chamada para a vaga."
+        "ESTACIONAMENTO" -> "Aguarde no estacionamento. Você vai ser chamado."
+        "CONCLUIDO" -> "Pronto! Carregamento concluído. Boa rota!"
+        else -> "Siga para o galpão e aguarde a chamada."
+    }
+}
+
 @Composable
 fun StatusCard(
     statusInfo: DriverStatusInfo?,
     onConfirmarChamada: (() -> Unit)? = null,
-    onConcluirCarregamento: (() -> Unit)? = null
+    onConcluirCarregamento: (() -> Unit)? = null,
+    mostrarBotoes: Boolean = true
 ) {
-    val isChamadoParaVaga = statusInfo?.estado == "CARREGANDO"
-    val isChamadoParaEstacionamento = statusInfo?.estado == "IR_ESTACIONAMENTO"
+    val estado = statusInfo?.estado
+    val isChamadoParaVaga = estado == "CARREGANDO"
+    val isChamadoParaEstacionamento = estado == "IR_ESTACIONAMENTO"
     val isChamado = isChamadoParaVaga || isChamadoParaEstacionamento
-    val isCarregando = statusInfo?.estado == "CARREGANDO"
-    val corStatus = statusColor(statusInfo?.estado)
-    
-    val titulo = when {
-        isChamadoParaVaga -> "Chamado para vaga"
-        isChamadoParaEstacionamento -> "Chamado para estacionamento"
-        statusInfo?.estado == "CONCLUIDO" -> "Concluído"
-        statusInfo?.estado == "ESTACIONAMENTO" -> "Estacionamento"
-        statusInfo?.estado == "CHEGUEI" -> "Cheguei"
-        else -> statusInfo?.estado?.replace("_", " ") ?: "A caminho"
-    }
-    
+    val corStatus = statusColor(estado)
     val vaga = statusInfo?.vagaAtual
     val rota = statusInfo?.rotaAtual
-    
-    AppCard(
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(24.dp)
-        ) {
-            Text(
-                text = titulo,
-                style = MaterialTheme.typography.headlineMedium,
-                color = corStatus,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
-            )
-            
-            when {
-                isChamadoParaVaga && vaga != null && rota != null -> {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                        Text(text = "Vá para VAGA $vaga", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-                        Text(text = "ROTA $rota", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-                    }
-                }
-                isChamadoParaVaga && vaga != null -> {
-                    Text(text = "Vá para VAGA $vaga", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-                }
-                isChamadoParaEstacionamento -> {
-                    Text(text = "Vá para o estacionamento e aguarde", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-                }
-                else -> {
-                    Text(
-                        text = statusInfo?.mensagem ?: "Aguardando instruções...",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-            
-            if (isChamadoParaVaga && vaga != null) {
-                Surface(
-                    color = corStatus.copy(alpha = 0.2f),
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.align(Alignment.CenterHorizontally)
+
+    val titulo = when {
+        isChamadoParaVaga && vaga != null -> "Vá para a vaga $vaga"
+        isChamadoParaVaga -> "Você foi chamado para carregar"
+        isChamadoParaEstacionamento -> "Vá para o estacionamento"
+        estado == "CONCLUIDO" -> "Concluído"
+        estado == "ESTACIONAMENTO" -> "No estacionamento"
+        estado == "CHEGUEI" -> "Você chegou"
+        else -> "A caminho"
+    }
+    val subtitulo = when {
+        isChamadoParaVaga && rota != null -> "Rota $rota"
+        isChamadoParaEstacionamento -> "Aguarde lá até ser chamado para a vaga."
+        else -> mensagemDoStatus(estado, statusInfo?.mensagem)
+    }
+    val icone = when (estado) {
+        "CARREGANDO" -> Icons.Default.Inventory2
+        "IR_ESTACIONAMENTO", "ESTACIONAMENTO" -> Icons.Default.LocalParking
+        "CHEGUEI" -> Icons.Default.Place
+        "CONCLUIDO" -> Icons.Default.CheckCircle
+        else -> Icons.Default.LocalShipping
+    }
+
+    AppCard(modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(corStatus.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center
                 ) {
+                    Icon(icone, contentDescription = null, tint = corStatus, modifier = Modifier.size(26.dp))
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
                     Text(
-                        text = "VAGA $vaga",
-                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+                        text = titulo,
                         style = MaterialTheme.typography.titleLarge,
-                        color = corStatus,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextBlack
+                    )
+                    Text(
+                        text = subtitulo,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextGrayLightMode
                     )
                 }
             }
-            
-            if (isChamado && statusInfo?.confirmadoEm == null && onConfirmarChamada != null) {
-                AppButton(text = "✓ ENTENDI", onClick = onConfirmarChamada, modifier = Modifier.fillMaxWidth())
-            }
-            
+
             if (isChamado && statusInfo?.confirmadoEm != null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = NeonGreen, modifier = Modifier.size(20.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Confirmado", color = NeonGreen)
+                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = NeonGreen, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Chamada confirmada", color = NeonGreen, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                 }
             }
-            
-            if (isCarregando && statusInfo?.confirmadoEm != null && onConcluirCarregamento != null) {
-                AppButton(text = "✓ CONCLUIR", onClick = onConcluirCarregamento, modifier = Modifier.fillMaxWidth())
+
+            HorizontalDivider(color = CardBorderLight)
+            LinhaDoTempoStatus(etapa = etapaAtual(estado), cor = corStatus)
+
+            if (mostrarBotoes) {
+                if (isChamado && statusInfo?.confirmadoEm == null && onConfirmarChamada != null) {
+                    AppButton(text = "Entendi", onClick = onConfirmarChamada, modifier = Modifier.fillMaxWidth())
+                }
+                if (isChamadoParaVaga && statusInfo?.confirmadoEm != null && onConcluirCarregamento != null) {
+                    AppButton(text = "Concluir carregamento", onClick = onConcluirCarregamento, modifier = Modifier.fillMaxWidth())
+                }
+            }
+        }
+    }
+}
+
+/** Linha do tempo vertical, como o acompanhamento de envio do Mercado Livre. */
+@Composable
+private fun LinhaDoTempoStatus(etapa: Int, cor: Color) {
+    Column {
+        etapasDoDia.forEachIndexed { i, nome ->
+            val feita = i < etapa
+            val atual = i == etapa
+            Row(verticalAlignment = Alignment.Top) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(20.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .size(if (atual) 14.dp else 10.dp)
+                            .clip(CircleShape)
+                            .background(if (feita || atual) cor else CardBorderLight)
+                    )
+                    if (i < etapasDoDia.lastIndex) {
+                        Box(
+                            modifier = Modifier
+                                .width(2.dp)
+                                .height(16.dp)
+                                .background(if (feita) cor else CardBorderLight)
+                        )
+                    }
+                }
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = nome,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (atual) FontWeight.SemiBold else FontWeight.Normal,
+                    color = when {
+                        atual -> TextBlack
+                        feita -> TextGrayLightMode
+                        else -> TextDisabled
+                    },
+                    modifier = Modifier.offset(y = if (atual) (-2).dp else (-4).dp)
+                )
             }
         }
     }
@@ -353,47 +416,141 @@ fun EscalaCompactCard(
     escalaInfo: DriverEscalaInfo?,
     statusInfo: DriverStatusInfo? = null
 ) {
-    val corDestaque = when (statusInfo?.estado) {
-        "CARREGANDO", "IR_ESTACIONAMENTO" -> statusColor(statusInfo.estado)
-        else -> null
-    }
-    
     AppCard(modifier = Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                Text("Escala de Hoje", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Sua escala de hoje", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TextBlack)
                 if (escalaInfo != null) {
-                    Surface(color = MeliBlue.copy(alpha = 0.2f), shape = MaterialTheme.shapes.small) {
-                        Text(escalaInfo.turno, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = MeliBlue, fontWeight = FontWeight.Bold)
+                    Surface(color = MeliYellow, shape = RoundedCornerShape(50)) {
+                        Text(
+                            escalaInfo.turno,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                            color = TextBlack,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
-            
+
             if (escalaInfo == null) {
                 Text("Você não está escalado hoje.", color = TextGrayLightMode)
             } else {
+                // Vaga e rota grandes: dá para ler de longe no galpão
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    CodigoGrande("Vaga", escalaInfo.vagaPlanejada.ifBlank { "-" }, Modifier.weight(1f))
+                    CodigoGrande("Rota", escalaInfo.rotaCodigo.ifBlank { "-" }, Modifier.weight(1f))
+                }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        InfoItem(label = "Onda", value = escalaInfo.nomeOnda)
-                        InfoItem(label = "Vaga", value = escalaInfo.vagaPlanejada, corDestaque = corDestaque)
-                    }
-                    Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text("Hora", style = MaterialTheme.typography.bodySmall, color = TextGrayLightMode)
-                            Text(escalaInfo.horarioPlanejado.ifBlank { "Indefinida" }, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium)
-                        }
-                        InfoItem(label = "Rota", value = escalaInfo.rotaCodigo, corDestaque = corDestaque)
+                    InfoItem(label = "Onda", value = escalaInfo.nomeOnda)
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text("Horário", style = MaterialTheme.typography.bodySmall, color = TextGrayLightMode)
+                        Text(escalaInfo.horarioPlanejado.ifBlank { "A definir" }, color = TextBlack, fontWeight = FontWeight.Medium)
                     }
                 }
-                
                 escalaInfo.sacas?.let { sacas ->
                     InfoItem(label = "Sacas", value = "$sacas")
                 }
-                
-                if (escalaInfo.hasPdf) {
-                    AppButton(text = "Ver Rota (PDF)", onClick = { /* TODO */ }, modifier = Modifier.fillMaxWidth())
-                }
             }
+        }
+    }
+}
+
+@Composable
+private fun CodigoGrande(rotulo: String, valor: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(LightBackground)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+    ) {
+        Text(rotulo.uppercase(), style = MaterialTheme.typography.labelSmall, color = TextGrayLightMode, fontWeight = FontWeight.SemiBold)
+        Text(
+            valor,
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
+            color = TextBlack,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/** Atalhos redondos, no estilo da home do Mercado Pago. */
+@Composable
+fun AtalhosMotorista(
+    onQuinzena: () -> Unit,
+    onDevolucao: () -> Unit,
+    onIdentificacao: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceEvenly
+    ) {
+        AtalhoRedondo(Icons.Default.CalendarMonth, "Quinzena", onQuinzena)
+        AtalhoRedondo(Icons.Default.Inventory2, "Devolução", onDevolucao)
+        AtalhoRedondo(Icons.Default.QrCode2, "Identificação", onIdentificacao)
+    }
+}
+
+@Composable
+private fun AtalhoRedondo(icone: androidx.compose.ui.graphics.vector.ImageVector, rotulo: String, onClick: () -> Unit) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .width(96.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp)
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = Color.White,
+            shadowElevation = 2.dp,
+            modifier = Modifier.size(56.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(icone, contentDescription = null, tint = MeliBlue, modifier = Modifier.size(26.dp))
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(rotulo, style = MaterialTheme.typography.labelMedium, color = TextBlack, maxLines = 1)
+    }
+}
+
+/** Resumo da quinzena atual, no estilo do card de saldo do Mercado Pago. */
+@Composable
+fun ResumoQuinzenaCard(
+    quinzena: QuinzenaMotorista?,
+    onVerDetalhes: () -> Unit
+) {
+    val hoje = remember { java.util.Calendar.getInstance() }
+    val primeira = hoje.get(java.util.Calendar.DAY_OF_MONTH) <= 15
+    val dias = if (primeira) quinzena?.primeiraQuinzena?.diasTrabalhados ?: 0
+               else quinzena?.segundaQuinzena?.diasTrabalhados ?: 0
+    val periodo = if (primeira) "1ª quinzena" else "2ª quinzena"
+
+    AppCard(modifier = Modifier.fillMaxWidth(), onClick = onVerDetalhes) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Sua $periodo", style = MaterialTheme.typography.bodyMedium, color = TextGrayLightMode)
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text("$dias", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = TextBlack)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (dias == 1) "dia trabalhado" else "dias trabalhados",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = TextBlack,
+                        modifier = Modifier.padding(bottom = 4.dp)
+                    )
+                }
+                Text("Ver detalhes", style = MaterialTheme.typography.bodyMedium, color = MeliBlue, fontWeight = FontWeight.SemiBold)
+            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MeliBlue)
         }
     }
 }
