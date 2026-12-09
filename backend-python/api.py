@@ -12,9 +12,13 @@ Ou com gunicorn (produção):
 """
 
 import os
+import re
+import hmac
 import json
 import time
+import hashlib
 import difflib
+import bcrypt
 from datetime import datetime, timezone
 import requests as http_requests
 import openai
@@ -100,7 +104,8 @@ def health_ready():
         initialize_services()
         return jsonify({"status": "ok", "ready": True, "message": "FCM inicializado"}), 200
     except Exception as e:
-        return jsonify({"status": "error", "ready": False, "error": str(e)}), 500
+        print(f"❌ health/ready: {e}")
+        return jsonify({"status": "error", "ready": False}), 500
 
 
 @app.route('/notify/motorista', methods=['POST'])
@@ -147,6 +152,9 @@ def notify_motorista():
 
         # Apenas staff chama motorista individualmente
         papel = _get_papel(base_id, uid)
+        if not papel or papel not in PAPEIS_STAFF:
+            # Plano B: papel lido direto do doc do chamador (authUid bate com o token)
+            papel = _papel_por_caller(base_id, data.get('callerId'), uid)
         if not papel or papel not in PAPEIS_STAFF:
             print(f"notify/motorista 403: uid_fim={uid[-6:]} papel={papel}")
             return jsonify({"error": "Apenas admin, superadmin ou auxiliar podem chamar motoristas"}), 403
@@ -232,6 +240,9 @@ def notify_base():
             }), 400
 
         papel = _get_papel(base_id, uid)
+        if not papel or papel not in PAPEIS_STAFF:
+            # Plano B: papel lido direto do doc do chamador (authUid bate com o token)
+            papel = _papel_por_caller(base_id, data.get('callerId'), uid)
         if not papel or papel not in PAPEIS_STAFF:
             print(f"notify/base 403: uid_fim={uid[-6:]} papel={papel}")
             return jsonify({"error": "Apenas admin, superadmin ou auxiliar podem avisar a base"}), 403
@@ -385,7 +396,7 @@ def notify_status_change():
         print(f"❌ Erro notify/status-change: {e}")
         import traceback
         traceback.print_exc()
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "Erro interno no servidor. Tente novamente."}), 500
 
 
 def _uid_is_superadmin(uid: str) -> bool:
@@ -398,7 +409,9 @@ def _uid_is_superadmin(uid: str) -> bool:
     return uid in allowed
 
 
-VERSAO_MINIMA_ESCRITA = 12  # precisa casar com 'podeEscrever()' no firestore.rules
+# Variável no Render: subir o mínimo sem novo deploy. Precisa casar com
+# 'podeEscrever()' no firestore.rules
+VERSAO_MINIMA_ESCRITA = int(os.getenv('VERSAO_MINIMA_ESCRITA', '12'))
 
 PAPEIS_STAFF = ('admin', 'superadmin', 'auxiliar', 'ajudante')
 
@@ -419,13 +432,46 @@ def _get_papel(base_id: str, uid: str):
         return hit[0]
     papel = reader.get_usuario_papel(base_id, uid)
     if not papel:
-        papel = reader.get_usuario_papel_in_any_base(uid)
+        # Outra base só vale para superadmin: admin da base A não age na base B
+        papel_fora = reader.get_usuario_papel_in_any_base(uid)
+        if papel_fora == 'superadmin':
+            papel = papel_fora
     if not papel and _uid_is_superadmin(uid):
         papel = 'superadmin'
     if not papel and uid in (reader.get_superadmin_uids_from_config() or []):
         papel = 'superadmin'
     _papel_cache[chave] = (papel, agora)
     return papel
+
+
+def _papel_por_caller(base_id: str, caller_id, uid: str):
+    """
+    Papel do chamador lido DIRETO do doc informado (callerId enviado pelo app),
+    válido só se o authUid gravado no doc bater com o uid do token Firebase.
+    Plano B da checagem de staff: o lookup por authUid (query) pode falhar
+    (login anônimo novo, authUid ainda não indexado/propagado) e aí pushes
+    legítimos do admin voltavam 403.
+    """
+    if not caller_id or not isinstance(caller_id, str):
+        return None
+    try:
+        for col in ('motoristas', 'usuarios'):
+            doc = (
+                reader.db.collection('bases')
+                .document(base_id)
+                .collection(col)
+                .document(caller_id)
+                .get()
+            )
+            if not doc.exists:
+                continue
+            data = doc.to_dict() or {}
+            if data.get('authUid') != uid:
+                return None
+            return (data.get('papel') or '').strip().lower()
+    except Exception as e:
+        print(f"papel_por_caller erro: {e}")
+    return None
 
 
 def _uid_eh_o_motorista(base_id: str, motorista_id: str, uid: str, token_info: Optional[dict]) -> bool:
@@ -446,13 +492,21 @@ def _uid_eh_o_motorista(base_id: str, motorista_id: str, uid: str, token_info: O
 
 
 def _verify_firebase_token(exigir_versao=True):
+    """Igual a _token_decodificado, devolvendo só o uid."""
+    decoded, err = _token_decodificado(exigir_versao)
+    if err:
+        return None, err
+    return decoded.get('uid'), None
+
+
+def _token_decodificado(exigir_versao=True):
     """
     Verifica Authorization: Bearer <idToken> e o GATE DE VERSÃO.
     Exige custom claim "v" >= VERSAO_MINIMA_ESCRITA: apps antigos não usam a API
     (economiza OpenAI/push; o Firestore já os barra pelas security rules).
     /registrar_versao chama com exigir_versao=False — é quem GRAVA a claim;
     exigir versão ali criaria um deadlock (claim só existe depois do registro).
-    Retorna (uid, None) ou (None, error_tuple).
+    Retorna (token decodificado, None) ou (None, error_tuple).
     """
     auth_header = request.headers.get('Authorization')
     if not auth_header or not auth_header.startswith('Bearer '):
@@ -470,7 +524,7 @@ def _verify_firebase_token(exigir_versao=True):
         if versao < VERSAO_MINIMA_ESCRITA:
             print(f"⛔ App antigo bloqueado na API: uid={decoded.get('uid')} v={versao}")
             return None, ({"error": "Versão do app muito antiga. Atualize o aplicativo.", "atualizacaoObrigatoria": True}, 403)
-    return decoded.get('uid'), None
+    return decoded, None
 
 
 # Rate limit em memória para /registrar_versao (gunicorn roda 1 worker —
@@ -520,7 +574,9 @@ def registrar_versao():
         if version_code <= 0:
             return jsonify({"error": "versionCode é obrigatório"}), 400
 
-        auth.set_custom_user_claims(uid, {"v": version_code})
+        # Mescla: set_custom_user_claims SUBSTITUI tudo — gravar só {"v"}
+        # apagaria os acessos (b/m/sa) dados pelo /auth/login
+        _gravar_claims(uid, {**_claims_atuais(uid), "v": version_code})
         print(f"✅ Versão {version_code} registrada para uid {uid}")
 
         return jsonify({
@@ -532,7 +588,551 @@ def registrar_versao():
         print(f"❌ Erro registrar_versao: {e}")
         import traceback
         traceback.print_exc()
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "Erro interno no servidor. Tente novamente."}), 500
+
+
+# =====================================================================
+# LOGIN NO SERVIDOR
+# O PIN é conferido aqui (nunca no aparelho) e o acesso vira custom claims
+# no token do Firebase, que as security rules conferem:
+#   b  = {baseId: papel}        bases que este login pode acessar
+#   m  = {baseId: motoristaId}  doc do usuário em cada base
+#   sa = True                   superadmin
+#   v  = versionCode            gate de versão (/registrar_versao)
+# Mapa por base: a troca de contas no mesmo aparelho continua funcionando.
+# =====================================================================
+
+PAPEIS_ATRIBUIVEIS = ('motorista', 'auxiliar', 'ajudante', 'admin')
+PAPEIS_SO_ADMIN_ATRIBUI = ('admin',)
+_LOGIN_MAX_FALHAS = 5
+_LOGIN_BLOQUEIO_SEG = 15 * 60
+_BCRYPT_ROUNDS = 10  # CPU do Render free é fraca: 12 deixaria o login lento
+_TRIAL_DIAS = 30
+_LIMITE_MOTORISTAS_GRATUITO = 5
+_regex_pin = re.compile(r'^\d{4,8}$')
+_regex_cor = re.compile(r'^#[0-9A-Fa-f]{6}$')
+
+_limite_hist: dict = {}
+
+
+def _dentro_do_limite(chave, maximo: int, janela_seg: int) -> bool:
+    """Rate limit em memória (1 worker no gunicorn = vale para o processo todo)."""
+    agora = time.time()
+    hist = [t for t in _limite_hist.get(chave, []) if agora - t < janela_seg]
+    permitido = len(hist) < maximo
+    if permitido:
+        hist.append(agora)
+    _limite_hist[chave] = hist
+    return permitido
+
+
+def _ip_cliente() -> str:
+    encaminhado = request.headers.get('X-Forwarded-For', '')
+    return (encaminhado.split(',')[0].strip() if encaminhado else request.remote_addr) or '?'
+
+
+def _so_digitos(valor) -> str:
+    return re.sub(r'\D', '', str(valor or ''))
+
+
+def _texto(valor, maximo: int = 80) -> str:
+    return str(valor or '').strip()[:maximo]
+
+
+def _agora_ms() -> int:
+    return int(time.time() * 1000)
+
+
+def _claims_atuais(uid: str) -> dict:
+    return dict(auth.get_user(uid).custom_claims or {})
+
+
+def _gravar_claims(uid: str, claims: dict):
+    bases = dict(claims.get('b') or {})
+    claims['sa'] = any(p == 'superadmin' for p in bases.values())
+    auth.set_custom_user_claims(uid, claims)
+
+
+def _conceder_acesso(uid: str, base_id: str, papel: str, motorista_id: str):
+    claims = _claims_atuais(uid)
+    bases = dict(claims.get('b') or {})
+    ids = dict(claims.get('m') or {})
+    bases[base_id] = papel
+    ids[base_id] = motorista_id
+    claims.update(b=bases, m=ids)
+    # Limite do Firebase: 1000 bytes de claims. Muitas contas no mesmo
+    # aparelho → fica só a que acabou de entrar.
+    if len(json.dumps(claims)) > 900:
+        claims.update(b={base_id: papel}, m={base_id: motorista_id})
+    _gravar_claims(uid, claims)
+
+
+def _revogar_acesso(uid: str, base_id: Optional[str] = None, novo_papel: Optional[str] = None):
+    """Tira (ou rebaixa, com novo_papel) o acesso de um login a uma base. Sem base_id: tira tudo."""
+    try:
+        claims = _claims_atuais(uid)
+    except auth.UserNotFoundError:
+        return
+    bases = dict(claims.get('b') or {})
+    ids = dict(claims.get('m') or {})
+    if base_id is None:
+        bases, ids = {}, {}
+    elif novo_papel:
+        if base_id in bases:
+            bases[base_id] = novo_papel
+    else:
+        bases.pop(base_id, None)
+        ids.pop(base_id, None)
+    claims.update(b=bases, m=ids)
+    _gravar_claims(uid, claims)
+
+
+def _revogar_de_todos_os_aparelhos(base_id: str, dados_doc: dict, novo_papel: Optional[str] = None):
+    """Claims persistem no usuário do Auth: rebaixar/desativar sem isso deixaria o acesso antigo valendo."""
+    uids = set(dados_doc.get('authUids') or [])
+    if dados_doc.get('authUid'):
+        uids.add(dados_doc['authUid'])
+    for auth_uid in uids:
+        try:
+            _revogar_acesso(auth_uid, base_id, novo_papel)
+        except Exception as e:
+            print(f"revogar acesso falhou uid_fim={auth_uid[-6:]}: {e}")
+
+
+def _ref_motorista(base_id: str, motorista_id: str):
+    return reader.db.collection('bases').document(base_id).collection('motoristas').document(motorista_id)
+
+
+def _ref_credencial(base_id: str, motorista_id: str):
+    # Coleção sem regra no firestore.rules = nenhum aparelho lê/escreve; só o Admin SDK
+    return reader.db.collection('credenciais').document(f"{base_id}__{motorista_id}")
+
+
+def _hash_pin(pin: str) -> str:
+    return bcrypt.hashpw(pin.encode(), bcrypt.gensalt(rounds=_BCRYPT_ROUNDS)).decode()
+
+
+def _dados_credencial(pin: str, legado_hash: str = '') -> dict:
+    return {"hash": _hash_pin(pin), "legadoHash": legado_hash, "atualizadoEm": firestore.SERVER_TIMESTAMP}
+
+
+def _pin_confere(base_id: str, doc, pin: str) -> bool:
+    """
+    PIN em bcrypt na coleção credenciais. Migração transparente: sem credencial
+    (ou com o pinHash do doc trocado por um app antigo depois dela), confere o
+    formato legado — SHA-256 ou texto puro — e, se bater, grava em bcrypt.
+    legadoHash guarda de qual pinHash a credencial nasceu: se o doc mudou, o
+    legado é o PIN mais novo e o bcrypt antigo deixa de valer.
+    """
+    legado = (doc.to_dict() or {}).get('pinHash') or ''
+    cred = _ref_credencial(base_id, doc.id).get()
+    if cred.exists:
+        c = cred.to_dict() or {}
+        if c.get('hash') and (c.get('legadoHash') or '') == legado:
+            return bcrypt.checkpw(pin.encode(), c['hash'].encode())
+    if not legado:
+        return False
+    # pinHash curto = PIN antigo gravado sem hash
+    digitado = pin if len(legado) < 10 else hashlib.sha256(pin.encode()).hexdigest()
+    ok = hmac.compare_digest(legado.encode(), digitado.encode())
+    if ok:
+        _ref_credencial(base_id, doc.id).set(_dados_credencial(pin, legado))
+    return ok
+
+
+def _ref_tentativas(telefone: str):
+    return reader.db.collection('login_tentativas').document(telefone)
+
+
+def _minutos_bloqueado(telefone: str) -> int:
+    doc = _ref_tentativas(telefone).get()
+    ate = (doc.to_dict() or {}).get('bloqueadoAte', 0) if doc.exists else 0
+    restante = ate - time.time()
+    return int(restante // 60) + 1 if restante > 0 else 0
+
+
+def _registrar_falha_login(telefone: str):
+    # No Firestore, não em memória: o Render reinicia e zeraria o contador
+    ref = _ref_tentativas(telefone)
+    doc = ref.get()
+    falhas = ((doc.to_dict() or {}).get('falhas', 0) if doc.exists else 0) + 1
+    dados = {"falhas": falhas, "ultimaFalha": firestore.SERVER_TIMESTAMP}
+    if falhas >= _LOGIN_MAX_FALHAS:
+        dados.update(falhas=0, bloqueadoAte=time.time() + _LOGIN_BLOQUEIO_SEG)
+    ref.set(dados, merge=True)
+
+
+def _contas_por_telefone(telefone: str) -> list:
+    docs = list(
+        reader.db.collection_group('motoristas')
+        .where('telefone', '==', telefone)
+        .where('ativo', '==', True)
+        .limit(10)
+        .stream()
+    )
+    # Superadmin primeiro (mesma prioridade do login antigo do app)
+    return sorted(docs, key=lambda d: (d.to_dict() or {}).get('papel') != 'superadmin')
+
+
+def _papel_confirmado(decoded: dict, base_id: str) -> Optional[str]:
+    """
+    Papel do chamador na base: claim do token CONFIRMADA no doc (ativo e com
+    o mesmo papel) — a claim sozinha pode estar velha (rebaixado/desativado
+    num aparelho que ainda não renovou o token).
+    """
+    bases = decoded.get('b') or {}
+    ids = decoded.get('m') or {}
+    if decoded.get('sa'):
+        base_sa = next((b for b, p in bases.items() if p == 'superadmin'), None)
+        if base_sa and ids.get(base_sa):
+            d = _ref_motorista(base_sa, ids[base_sa]).get().to_dict() or {}
+            if d.get('ativo') and d.get('papel') == 'superadmin':
+                return 'superadmin'
+    papel = bases.get(base_id)
+    motorista_id = ids.get(base_id)
+    if not papel or not motorista_id:
+        return None
+    d = _ref_motorista(base_id, motorista_id).get().to_dict() or {}
+    if d.get('ativo') and d.get('papel') == papel:
+        return papel
+    return None
+
+
+def _monetizacao_ativa() -> bool:
+    doc = reader.db.collection('sistema').document('config').get()
+    cfg = (doc.to_dict() or {}) if doc.exists else {}
+    if cfg.get('monetizacaoAtiva'):
+        return True
+    agendada = cfg.get('dataAtivacaoAutomatica')
+    return bool(agendada) and _agora_ms() >= agendada
+
+
+def _status_inicial(base_id: str, motorista_id: str) -> dict:
+    return {
+        "id": motorista_id, "motoristaId": motorista_id, "baseId": base_id,
+        "estado": "A_CAMINHO", "mensagem": "Aguardando instruções",
+        "vagaAtual": None, "rotaAtual": None, "inicioCarregamento": None,
+        "fimCarregamento": None, "confirmadoEm": None, "atualizadoEm": _agora_ms(),
+    }
+
+
+def _erro_interno(onde: str, e: Exception):
+    print(f"❌ Erro {onde}: {e}")
+    import traceback
+    traceback.print_exc()
+    return jsonify({"error": "Erro interno no servidor. Tente novamente."}), 500
+
+
+@app.route('/auth/login', methods=['POST'])
+def auth_login():
+    """
+    Body: { "telefone": "21999999999", "pin": "123456", "appVersion": "1.9.1" }
+    Resposta: { ok, motoristaId, baseId, baseName, papel, nome }
+    Depois do ok o app PRECISA chamar getIdToken(true) para receber as claims.
+    """
+    try:
+        initialize_services()
+        uid, err = _verify_firebase_token()
+        if err:
+            return jsonify(err[0]), err[1]
+        if not _dentro_do_limite(('login-ip', _ip_cliente()), 30, 600):
+            return jsonify({"error": "Muitas tentativas. Aguarde alguns minutos."}), 429
+
+        data = request.get_json() or {}
+        telefone = _so_digitos(data.get('telefone'))
+        pin = str(data.get('pin') or '')
+        if not telefone or not pin:
+            return jsonify({"error": "Informe telefone e PIN"}), 400
+
+        minutos = _minutos_bloqueado(telefone)
+        if minutos:
+            return jsonify({"error": f"Muitas tentativas erradas. Tente de novo em {minutos} min."}), 429
+
+        doc = next((d for d in _contas_por_telefone(telefone)
+                    if _pin_confere(d.reference.parent.parent.id, d, pin)), None)
+        if doc is None:
+            # Mesma mensagem para telefone inexistente e PIN errado: não
+            # revela quais telefones têm conta
+            _registrar_falha_login(telefone)
+            return jsonify({"error": "Telefone ou PIN incorretos"}), 401
+
+        base_id = doc.reference.parent.parent.id
+        dados = doc.to_dict() or {}
+        papel = dados.get('papel') or 'motorista'
+
+        base_doc = reader.db.collection('bases').document(base_id).get()
+        base = base_doc.to_dict() or {}
+        status = base.get('statusAprovacao') or 'pendente'
+        if papel != 'superadmin' and status != 'ativa':
+            mensagens = {
+                'pendente': "Sua transportadora está aguardando aprovação. Você receberá uma notificação quando ela for aprovada.",
+                'rejeitada': "Sua transportadora foi rejeitada.",
+            }
+            return jsonify({"error": mensagens.get(status, "Sua transportadora não está disponível para uso.")}), 403
+
+        _ref_tentativas(telefone).delete()
+        doc.reference.update({
+            "authUid": uid,
+            "authUids": firestore.ArrayUnion([uid]),
+            "appVersion": _texto(data.get('appVersion'), 20),
+        })
+        _conceder_acesso(uid, base_id, papel, doc.id)
+        _papel_cache.pop((base_id, uid), None)
+
+        return jsonify({
+            "ok": True,
+            "motoristaId": doc.id,
+            "baseId": base_id,
+            "baseName": base.get('nome') or "Transportadora",
+            "papel": papel,
+            "nome": dados.get('nome') or "",
+        }), 200
+    except Exception as e:
+        return _erro_interno("auth/login", e)
+
+
+@app.route('/auth/sair', methods=['POST'])
+def auth_sair():
+    """Body: { "baseId": "..." } tira só essa conta do aparelho; sem baseId tira todas."""
+    try:
+        initialize_services()
+        uid, err = _verify_firebase_token(exigir_versao=False)
+        if err:
+            return jsonify(err[0]), err[1]
+        base_id = (request.get_json() or {}).get('baseId') or None
+        _revogar_acesso(uid, base_id)
+        return jsonify({"ok": True}), 200
+    except Exception as e:
+        return _erro_interno("auth/sair", e)
+
+
+@app.route('/auth/meu-pin', methods=['POST'])
+def auth_meu_pin():
+    """Body: { "baseId", "pinAtual", "pinNovo" } — o próprio usuário troca o PIN."""
+    try:
+        initialize_services()
+        decoded, err = _token_decodificado()
+        if err:
+            return jsonify(err[0]), err[1]
+        data = request.get_json() or {}
+        base_id = data.get('baseId') or ''
+        pin_atual = str(data.get('pinAtual') or '')
+        pin_novo = str(data.get('pinNovo') or '')
+        motorista_id = (decoded.get('m') or {}).get(base_id)
+        if not motorista_id:
+            return jsonify({"error": "Faça login novamente"}), 401
+        if not _regex_pin.match(pin_novo):
+            return jsonify({"error": "O PIN novo deve ter de 4 a 8 números"}), 400
+
+        doc = _ref_motorista(base_id, motorista_id).get()
+        if not doc.exists:
+            return jsonify({"error": "Usuário não encontrado"}), 404
+        telefone = (doc.to_dict() or {}).get('telefone') or motorista_id
+        minutos = _minutos_bloqueado(telefone)
+        if minutos:
+            return jsonify({"error": f"Muitas tentativas erradas. Tente de novo em {minutos} min."}), 429
+        if not _pin_confere(base_id, doc, pin_atual):
+            _registrar_falha_login(telefone)
+            return jsonify({"error": "PIN atual incorreto"}), 401
+
+        _ref_credencial(base_id, motorista_id).set(_dados_credencial(pin_novo))
+        doc.reference.update({"pinHash": ""})
+        return jsonify({"ok": True}), 200
+    except Exception as e:
+        return _erro_interno("auth/meu-pin", e)
+
+
+@app.route('/auth/criar-base', methods=['POST'])
+def auth_criar_base():
+    """
+    Cadastro self-service de transportadora. Body:
+    { nomeTransportadora, nomeBase, telefoneAdmin, pinAdmin, corTema }
+    Plano/trial definidos AQUI — o aparelho não escolhe o próprio plano.
+    """
+    try:
+        initialize_services()
+        uid, err = _verify_firebase_token()
+        if err:
+            return jsonify(err[0]), err[1]
+        if not (_dentro_do_limite(('criar-base-ip', _ip_cliente()), 3, 3600)
+                and _dentro_do_limite(('criar-base-uid', uid), 3, 3600)):
+            return jsonify({"error": "Muitas bases criadas. Tente mais tarde."}), 429
+
+        data = request.get_json() or {}
+        transportadora = _texto(data.get('nomeTransportadora'))
+        nome_base = _texto(data.get('nomeBase'))
+        telefone = _so_digitos(data.get('telefoneAdmin'))
+        pin = str(data.get('pinAdmin') or '')
+        cor = data.get('corTema') if _regex_cor.match(str(data.get('corTema') or '')) else '#16A34A'
+        if not transportadora or not nome_base:
+            return jsonify({"error": "Informe o nome da transportadora e da base"}), 400
+        if not 10 <= len(telefone) <= 13:
+            return jsonify({"error": "Telefone inválido"}), 400
+        if not _regex_pin.match(pin):
+            return jsonify({"error": "O PIN deve ter de 4 a 8 números"}), 400
+        if _contas_por_telefone(telefone):
+            return jsonify({"error": "Telefone já cadastrado em outra base"}), 409
+
+        agora = _agora_ms()
+        base_ref = reader.db.collection('bases').document()
+        admin_ref = base_ref.collection('motoristas').document()
+        lote = reader.db.batch()
+        lote.set(base_ref, {
+            "nome": nome_base, "transportadora": transportadora, "corTema": cor,
+            "criadoEm": agora, "ativo": True, "statusAprovacao": "ativa",
+            "aprovadoPor": None, "aprovadoEm": None, "plano": "trial",
+            "dataInicioTrial": agora, "dataFimTrial": agora + _TRIAL_DIAS * 24 * 3600 * 1000,
+        })
+        lote.set(admin_ref, {
+            "nome": "Admin", "telefone": telefone, "pinHash": "", "papel": "admin",
+            "modalidade": "FROTA", "baseId": base_ref.id, "ativo": True,
+            "fcmToken": None, "criadoPor": None, "criadoEm": agora,
+        })
+        lote.set(_ref_credencial(base_ref.id, admin_ref.id), _dados_credencial(pin))
+        lote.commit()
+        print(f"✅ Base criada {base_ref.id} por uid_fim={uid[-6:]}")
+        return jsonify({"ok": True, "baseId": base_ref.id}), 200
+    except Exception as e:
+        return _erro_interno("auth/criar-base", e)
+
+
+def _pode_atribuir(papel_chamador: str, papel_alvo: str) -> bool:
+    if papel_alvo not in PAPEIS_ATRIBUIVEIS:
+        return False
+    if papel_alvo in PAPEIS_SO_ADMIN_ATRIBUI:
+        return papel_chamador in ('admin', 'superadmin')
+    return papel_chamador in PAPEIS_STAFF
+
+
+@app.route('/usuarios/criar', methods=['POST'])
+def usuarios_criar():
+    """Body: { baseId, nome, telefone, pin, papel, modalidade } — só staff da base."""
+    try:
+        initialize_services()
+        decoded, err = _token_decodificado()
+        if err:
+            return jsonify(err[0]), err[1]
+        data = request.get_json() or {}
+        base_id = data.get('baseId') or ''
+        chamador = _papel_confirmado(decoded, base_id)
+        if chamador not in PAPEIS_STAFF:
+            return jsonify({"error": "Apenas admin ou auxiliar da base podem cadastrar usuários"}), 403
+
+        nome = _texto(data.get('nome'))
+        telefone = _so_digitos(data.get('telefone'))
+        pin = str(data.get('pin') or '')
+        papel = (data.get('papel') or 'motorista').strip().lower()
+        modalidade = _texto(data.get('modalidade') or 'FROTA', 20).upper()
+        if not nome or not 10 <= len(telefone) <= 13:
+            return jsonify({"error": "Informe nome e telefone válidos"}), 400
+        if not _regex_pin.match(pin):
+            return jsonify({"error": "O PIN deve ter de 4 a 8 números"}), 400
+        if not _pode_atribuir(chamador, papel):
+            return jsonify({"error": "Você não pode cadastrar usuários com essa função"}), 403
+
+        motoristas = reader.db.collection('bases').document(base_id).collection('motoristas')
+        mesmos = list(motoristas.where('telefone', '==', telefone).stream())
+        if any((d.to_dict() or {}).get('ativo') for d in mesmos):
+            return jsonify({"error": "Já existe um usuário ativo com esse telefone nesta base"}), 409
+        if _monetizacao_ativa():
+            ativos = len(list(motoristas.where('ativo', '==', True).stream()))
+            if ativos >= _LIMITE_MOTORISTAS_GRATUITO:
+                return jsonify({"error": f"Limite de {_LIMITE_MOTORISTAS_GRATUITO} motoristas atingido. Faça upgrade para o plano premium para motoristas ilimitados."}), 403
+
+        campos = {
+            "nome": nome, "telefone": telefone, "pinHash": "", "papel": papel,
+            "modalidade": modalidade, "ativo": True,
+            "criadoPor": (decoded.get('m') or {}).get(base_id) or "",
+        }
+        if mesmos:
+            # Reativa o cadastro antigo do mesmo telefone (mesmo comportamento do app)
+            ref = mesmos[0].reference
+            ref.update(campos)
+            reader.db.collection('bases').document(base_id).collection('status_motoristas') \
+                .document(ref.id).set(_status_inicial(base_id, ref.id))
+        else:
+            ref = motoristas.document()
+            ref.set({**campos, "baseId": base_id, "fcmToken": None, "criadoEm": _agora_ms()})
+        _ref_credencial(base_id, ref.id).set(_dados_credencial(pin))
+        return jsonify({"ok": True, "motoristaId": ref.id, "reativado": bool(mesmos)}), 200
+    except Exception as e:
+        return _erro_interno("usuarios/criar", e)
+
+
+@app.route('/usuarios/atualizar', methods=['POST'])
+def usuarios_atualizar():
+    """
+    Body: { baseId, motoristaId, nome?, telefone?, modalidade?, pin?, papel?, ativo? }
+    Só staff da base; auxiliar não mexe em admin nem promove a admin.
+    ativo=false desativa e tira o acesso de todos os aparelhos do usuário.
+    """
+    try:
+        initialize_services()
+        decoded, err = _token_decodificado()
+        if err:
+            return jsonify(err[0]), err[1]
+        data = request.get_json() or {}
+        base_id = data.get('baseId') or ''
+        motorista_id = data.get('motoristaId') or ''
+        chamador = _papel_confirmado(decoded, base_id)
+        if chamador not in PAPEIS_STAFF:
+            return jsonify({"error": "Apenas admin ou auxiliar da base podem alterar usuários"}), 403
+
+        ref = _ref_motorista(base_id, motorista_id) if motorista_id else None
+        doc = ref.get() if ref else None
+        if not doc or not doc.exists:
+            return jsonify({"error": "Usuário não encontrado"}), 404
+        atual = doc.to_dict() or {}
+        papel_atual = atual.get('papel') or 'motorista'
+        if papel_atual == 'superadmin':
+            return jsonify({"error": "Não é possível alterar o superadmin"}), 403
+        if papel_atual in PAPEIS_SO_ADMIN_ATRIBUI and chamador not in ('admin', 'superadmin'):
+            return jsonify({"error": "Apenas admin pode alterar outro admin"}), 403
+
+        updates = {}
+        if data.get('nome') is not None:
+            nome = _texto(data.get('nome'))
+            if not nome:
+                return jsonify({"error": "Nome inválido"}), 400
+            updates['nome'] = nome
+        if data.get('telefone') is not None:
+            telefone = _so_digitos(data.get('telefone'))
+            if not 10 <= len(telefone) <= 13:
+                return jsonify({"error": "Telefone inválido"}), 400
+            if telefone != atual.get('telefone') and any(
+                d.id != motorista_id and (d.to_dict() or {}).get('ativo')
+                for d in reader.db.collection('bases').document(base_id)
+                    .collection('motoristas').where('telefone', '==', telefone).stream()
+            ):
+                return jsonify({"error": "Já existe um usuário ativo com esse telefone nesta base"}), 409
+            updates['telefone'] = telefone
+        if data.get('modalidade') is not None:
+            updates['modalidade'] = _texto(data.get('modalidade'), 20).upper()
+        novo_papel = (data.get('papel') or '').strip().lower() or None
+        if novo_papel and novo_papel != papel_atual:
+            if not _pode_atribuir(chamador, novo_papel):
+                return jsonify({"error": "Você não pode atribuir essa função"}), 403
+            updates['papel'] = novo_papel
+        pin = str(data.get('pin') or '')
+        if pin:
+            if not _regex_pin.match(pin):
+                return jsonify({"error": "O PIN deve ter de 4 a 8 números"}), 400
+            updates['pinHash'] = ""
+        desativar = data.get('ativo') is False
+        if desativar:
+            updates['ativo'] = False
+
+        if updates:
+            ref.update(updates)
+        if pin:
+            _ref_credencial(base_id, motorista_id).set(_dados_credencial(pin))
+        if desativar:
+            _revogar_de_todos_os_aparelhos(base_id, atual)
+        elif 'papel' in updates:
+            _revogar_de_todos_os_aparelhos(base_id, atual, novo_papel=updates['papel'])
+        return jsonify({"ok": True}), 200
+    except Exception as e:
+        return _erro_interno("usuarios/atualizar", e)
 
 
 @app.route('/location/request', methods=['POST'])
@@ -553,22 +1153,10 @@ def location_request():
         motorista_id = data.get('motoristaId')
         if not base_id or not motorista_id:
             return jsonify({"error": "baseId e motoristaId são obrigatórios"}), 400
-        papel = reader.get_usuario_papel(base_id, uid)
-        if not papel:
-            papel = reader.get_usuario_papel_in_any_base(uid)
-        if not papel and _uid_is_superadmin(uid):
-            papel = 'superadmin'
-        if not papel and uid in (reader.get_superadmin_uids_from_config() or []):
-            papel = 'superadmin'
-        if not papel or papel not in ('admin', 'superadmin', 'auxiliar', 'ajudante'):
-            uids_env = (os.getenv('SUPERADMIN_UIDS') or '').strip()
-            uid_suffix = uid[-6:] if len(uid) >= 6 else uid
-            print(f"location/request 403: uid_fim={uid_suffix} papel={papel} SUPERADMIN_UIDS_definido={bool(uids_env)}")
-            return jsonify({
-                "error": "Apenas admin, superadmin ou auxiliar podem solicitar localização",
-                "uid_suffix": uid_suffix,
-                "hint": "Adicione seu UID completo em SUPERADMIN_UIDS no Render (variável de ambiente). O UID desta sessão termina em: " + uid_suffix,
-            }), 403
+        papel = _get_papel(base_id, uid)
+        if not papel or papel not in PAPEIS_STAFF:
+            print(f"location/request 403: uid_fim={uid[-6:]} papel={papel}")
+            return jsonify({"error": "Apenas admin, superadmin ou auxiliar podem solicitar localização"}), 403
         token_info = reader.get_motorista_token(base_id, motorista_id)
         if not token_info:
             return jsonify({"error": "Motorista não encontrado ou sem FCM token"}), 404
@@ -595,7 +1183,7 @@ def location_request():
         print(f"❌ Erro location/request: {e}")
         import traceback
         traceback.print_exc()
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "Erro interno no servidor. Tente novamente."}), 500
 
 
 @app.route('/location/receive', methods=['POST'])
@@ -727,7 +1315,7 @@ def location_receive():
         print(f"❌ Erro location/receive: {e}")
         import traceback
         traceback.print_exc()
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "Erro interno no servidor. Tente novamente."}), 500
 
 
 # Prompt de sistema compartilhado pelo assistente (mesmo para texto e visão)
@@ -753,11 +1341,12 @@ _SYSTEM_PROMPT = (
     "\n\n# ESCALA COLADA (TEXTO)\n"
     "Quando o usuário COLAR uma escala estruturada (texto com ondas, docas, vagas, volumosos ou lista numerada) "
     "em vez de perguntar algo, chame definir_escala UMA vez, com TODAS as ondas e TODOS os itens na ordem do texto, "
-    "sem pular nenhum. Regras do texto colado: 'Doca x: ROTA, Nome' = item com vaga x; "
+    "sem pular nenhum. Regras do texto colado: 'Doca x: ROTA, Nome' = item com vaga x; '- ROTA (notas) - Nome - Doca x' = item com vaga x (rota primeiro, doca no fim); "
     "'NN — ROTA — Nome' = item com vaga NN; um bloco 'Volumosos' lista os pacotes volumosos DE CADA ONDA já citada "
     "('ONDA 1' na seção volumosos = itens da ONDA 1 normal — não crie onda nova); "
     "linhas com ❌ não têm motorista definido — PULE a linha; "
     "'(Saca)', '(VUC)', '(utilitário)', '(híbrida)' = observações no campo nota; "
+    "ROTA com sufixo de turno ('J8_AM1') → guarde SÓ a rota ('J8') no campo rota; "
     "nomes conforme a lista 'Motoristas que podem ser escalados' (use o mais próximo se houver variação de acento/apelido); "
     "se o texto citar horário de início ('Início 6:25h'), preencha inicio. "
     "Depois de chamar, escreva um resumo curto: quantas ondas e quantos pacotes entendeu. "
@@ -1244,7 +1833,7 @@ def assistente_chat():
         print(f"❌ Erro assistente/chat: {e}")
         import traceback
         traceback.print_exc()
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "Erro interno no servidor. Tente novamente."}), 500
 
 
 

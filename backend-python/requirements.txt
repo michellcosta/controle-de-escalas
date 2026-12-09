@@ -25,5 +25,8 @@ flask-cors>=5.0.1
 # >=22.0.0 corrige CVE-2024-1135 (request smuggling)
 gunicorn>=22.0.0
 
+# Hash dos PINs no login do servidor
+bcrypt>=4.1.0
+
 # OpenAI SDK para o Assistente (GPT-4o-mini)
 openai>=1.30.0
