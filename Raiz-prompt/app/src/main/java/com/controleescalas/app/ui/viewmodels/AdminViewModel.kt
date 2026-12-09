@@ -140,8 +140,8 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 // ✅ USAR API PYTHON para enviar notificação push
                 // Isso garante que a notificação funcione mesmo com o app fechado
-                val title = "🚚 Chamada para Carregamento"
-                val body = "Subir agora para a VAGA $vagaAtual${if (rotaAtual.isNotBlank()) " com rota $rotaAtual" else ""}"
+                val title = "Vá para a vaga $vagaAtual"
+                val body = "${if (rotaAtual.isNotBlank()) "Rota $rotaAtual. " else ""}Toque em Entendi para confirmar."
                 
                 val data = mapOf(
                     "tipo" to "chamada",

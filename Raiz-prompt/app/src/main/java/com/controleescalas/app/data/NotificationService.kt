@@ -198,8 +198,8 @@ class NotificationService(private val context: Context) {
         vaga: String,
         rota: String
     ) {
-        val title = "🚚 Chamada para Carregamento"
-        val message = "Olá $motoristaNome! Subir agora para a vaga $vaga com rota $rota"
+        val title = "Vá para a vaga $vaga"
+        val message = "Rota $rota. Toque em Entendi para confirmar."
         
         sendLocalNotification(
             title = title,
@@ -214,8 +214,8 @@ class NotificationService(private val context: Context) {
     fun sendMotoristaEstacionamentoNotification(
         motoristaNome: String
     ) {
-        val title = "🅿️ Chamada para Estacionamento"
-        val message = "Olá $motoristaNome! Vá para o ESTACIONAMENTO e aguarde"
+        val title = "Vá para o estacionamento"
+        val message = "Aguarde lá até ser chamado para a vaga."
         
         sendLocalNotification(
             title = title,
@@ -233,7 +233,7 @@ class NotificationService(private val context: Context) {
         nomeOnda: String,
         horario: String
     ) {
-        val title = "🚨 Você foi escalado!"
+        val title = "Você está na escala de hoje"
         val message = "Turno $turno - $nomeOnda às $horario"
         
         sendLocalNotification(
@@ -250,7 +250,7 @@ class NotificationService(private val context: Context) {
         motoristaNome: String,
         mudancas: String
     ) {
-        val title = "⚠️ Escala Alterada"
+        val title = "Sua escala mudou"
         val message = mudancas
         
         sendLocalNotification(
@@ -267,7 +267,7 @@ class NotificationService(private val context: Context) {
         motoristaNome: String,
         acao: String
     ) {
-        val title = "📢 Atualização de Motorista"
+        val title = "Atualização da operação"
         val message = "$motoristaNome $acao"
         
         sendLocalNotification(
@@ -284,7 +284,17 @@ class NotificationService(private val context: Context) {
         status: String,
         mensagem: String
     ) {
-        val title = "Status Atualizado: $status"
+        // Título curto, no tom do app: o código do status vira uma frase
+        val title = when (status.trim().uppercase().replace(" ", "_")) {
+            "CHEGUEI" -> "Chegada registrada"
+            "PROXIMO" -> "Você é o próximo"
+            "ESTACIONAMENTO" -> "Você está no estacionamento"
+            "IR_ESTACIONAMENTO" -> "Vá para o estacionamento"
+            "CARREGANDO" -> "Sua vez de carregar"
+            "CONCLUIDO" -> "Carregamento concluído"
+            "A_CAMINHO", "" -> "Seu status mudou"
+            else -> status
+        }
         
         sendLocalNotification(
             title = title,
@@ -304,8 +314,8 @@ class NotificationService(private val context: Context) {
         rota: String,
         sacas: Int? = null
     ) {
-        val title = "🚛 Você foi escalado!"
-        val message = "Você está escalado! Siga para o galpão e aguarde instruções."
+        val title = "Você está na escala de hoje"
+        val message = "Você foi escalado. Siga para o galpão e aguarde a chamada."
         
         sendLocalNotification(
             title = title,
@@ -323,7 +333,7 @@ class NotificationService(private val context: Context) {
         transportadoraNome: String,
         baseNome: String
     ) {
-        val title = "🏢 Nova Transportadora Cadastrada"
+        val title = "Nova transportadora cadastrada"
         val message = "$transportadoraNome ($baseNome) está aguardando aprovação"
         
         sendLocalNotification(

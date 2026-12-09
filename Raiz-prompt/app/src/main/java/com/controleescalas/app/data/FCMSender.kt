@@ -114,8 +114,8 @@ class FCMSender {
     suspend fun notifyMotoristasEscalados(
         baseId: String,
         motoristaIds: List<String>,
-        title: String = "🚛 Você foi escalado!",
-        body: String = "Você está escalado! Siga para o galpão e aguarde instruções.",
+        title: String = "Você está na escala de hoje",
+        body: String = "Você foi escalado. Siga para o galpão e aguarde a chamada.",
         data: Map<String, String> = emptyMap()
     ): Pair<Int, Int> {
         return try {

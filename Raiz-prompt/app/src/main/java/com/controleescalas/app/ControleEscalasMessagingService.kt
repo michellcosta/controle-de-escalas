@@ -84,7 +84,7 @@ class ControleEscalasMessagingService : FirebaseMessagingService() {
                 val status = data["status"] ?: ""
                 if (status == "CONCLUIDO") {
                     notificationManager.sendConclusaoNotification(
-                        mensagem = message.ifEmpty { "Carregamento finalizado com sucesso!" }
+                        mensagem = message.ifEmpty { "Pronto! Boa rota." }
                     )
                 } else {
                     notificationManager.sendStatusUpdateNotification(status, message)

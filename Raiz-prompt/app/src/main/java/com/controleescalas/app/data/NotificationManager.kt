@@ -86,7 +86,7 @@ class NotificationManager private constructor(private val context: Context) {
         }
         
         notificationService.sendStatusUpdateNotification(
-            status = "Carregamento Concluído",
+            status = "CONCLUIDO",
             mensagem = mensagem
         )
         lastNotificationTime[key] = System.currentTimeMillis()

@@ -337,8 +337,8 @@ class OperationalViewModel(application: Application) : AndroidViewModel(applicat
                 }
                 
                 // 2. Enviar push na hora (backend Python) para funcionar mesmo com app do motorista fechado
-                val title = "🚚 Chamada para Carregamento"
-                val body = "Subir agora para a VAGA $vagaParaUsar${if (rotaParaUsar.isNotBlank()) " com rota $rotaParaUsar" else ""}"
+                val title = "Vá para a vaga $vagaParaUsar"
+                val body = "${if (rotaParaUsar.isNotBlank()) "Rota $rotaParaUsar. " else ""}Toque em Entendi para confirmar."
                 val data = mapOf(
                     "tipo" to "chamada",
                     "vaga" to vagaParaUsar,
@@ -544,8 +544,8 @@ class OperationalViewModel(application: Application) : AndroidViewModel(applicat
                 }
                 
                 // 2. Enviar push na hora (backend Python) para funcionar com app do motorista fechado
-                val title = "🅿️ Chamada para Estacionamento"
-                val body = "Vá para o ESTACIONAMENTO e aguarde"
+                val title = "Vá para o estacionamento"
+                val body = "Aguarde lá até ser chamado para a vaga."
                 val data = mapOf(
                     "tipo" to "chamada_estacionamento",
                     "estado" to "IR_ESTACIONAMENTO"
@@ -1005,7 +1005,7 @@ class OperationalViewModel(application: Application) : AndroidViewModel(applicat
                         motoristaId = motorista.id,
                         baseId = currentBaseId,
                         estado = "A_CAMINHO", // Estado inicial quando escalado
-                        mensagem = "Você está escalado! Siga para o galpão e aguarde instruções.",
+                        mensagem = "Você foi escalado. Siga para o galpão e aguarde a chamada.",
                         vagaAtual = null,
                         rotaAtual = null,
                         inicioCarregamento = null,
@@ -1106,7 +1106,7 @@ class OperationalViewModel(application: Application) : AndroidViewModel(applicat
                         motoristaId = motorista.id,
                         baseId = currentBaseId,
                         estado = "A_CAMINHO", // Estado inicial quando escalado
-                        mensagem = "Você está escalado! Siga para o galpão e aguarde instruções.",
+                        mensagem = "Você foi escalado. Siga para o galpão e aguarde a chamada.",
                         vagaAtual = vaga.takeIf { it.isNotBlank() },
                         rotaAtual = rota.takeIf { it.isNotBlank() },
                         inicioCarregamento = null,
@@ -1995,7 +1995,7 @@ class OperationalViewModel(application: Application) : AndroidViewModel(applicat
                         baseId = currentBaseId,
                         motoristaIds = motoristaIds,
                         estado = "A_CAMINHO",
-                        mensagem = "Você está escalado! Siga para o galpão e aguarde instruções."
+                        mensagem = "Você foi escalado. Siga para o galpão e aguarde a chamada."
                     ).coerceAtLeast(0)
                 } catch (e: Exception) {
                     Log.e("OperationalViewModel", "Erro ao atualizar status em lote: ${e.message}")
@@ -2005,8 +2005,8 @@ class OperationalViewModel(application: Application) : AndroidViewModel(applicat
                 // 2. Enviar notificações push via backend Python (cada motorista = 1 Worker → POST /notify/motorista)
                 if (motoristaIds.isNotEmpty()) {
                     try {
-                        val title = "🚛 Você foi escalado!"
-                        val body = "Você está escalado! Siga para o galpão e aguarde instruções."
+                        val title = "Você está na escala de hoje"
+                        val body = "Você foi escalado. Siga para o galpão e aguarde a chamada."
                         val data = mapOf("tipo" to "escalacao")
                         motoristaIds.forEach { motoristaId ->
                             NotifyMotoristaWorker.enqueue(

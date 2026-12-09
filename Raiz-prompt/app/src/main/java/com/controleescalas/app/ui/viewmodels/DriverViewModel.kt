@@ -721,7 +721,7 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
                         when (status.estado) {
                             "CONCLUIDO" -> {
                                 notificationManager.sendConclusaoNotification(
-                                    mensagem = status.mensagem.ifEmpty { "Carregamento finalizado com sucesso!" }
+                                    mensagem = status.mensagem.ifEmpty { "Pronto! Boa rota." }
                                 )
                                 println("🔔 DriverViewModel: Notificação de conclusão enviada")
                             }
@@ -737,7 +737,7 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
                                     // Apenas mensagem de escalação (ex: "Você foi escalado") - reset de status
                                     // já notifica via NotifyMotoristaWorker, evitar duplicata
                                     notificationManager.sendStatusUpdateNotification(
-                                        status = "🚛 Você foi escalado!",
+                                        status = "Você está na escala de hoje",
                                         mensagem = status.mensagem.ifEmpty { "Status atualizado" }
                                     )
                                     println("🔔 DriverViewModel: Notificação enviada (A_CAMINHO - escalação)")
@@ -750,7 +750,7 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
                     if (statusInfo.estado == "CONCLUIDO") {
                         println("🔔 DriverViewModel: Primeira carga com estado importante, disparando notificação")
                         notificationManager.sendConclusaoNotification(
-                            mensagem = statusInfo.mensagem.ifEmpty { "Carregamento finalizado com sucesso!" }
+                            mensagem = statusInfo.mensagem.ifEmpty { "Pronto! Boa rota." }
                         )
                         println("🔔 DriverViewModel: Notificação de conclusão enviada (primeira carga)")
                     } else {

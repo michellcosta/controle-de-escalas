@@ -119,8 +119,8 @@ def notify_motorista():
     {
         "baseId": "xvtFbdOurhdNKVY08rDw",
         "motoristaId": "abc123",
-        "title": "🚚 Chamada para Carregamento",
-        "body": "Subir agora para a vaga 01 com rota S-7",
+        "title": "Vá para a vaga 01",
+        "body": "Rota S-7. Toque em Entendi para confirmar.",
         "data": {
             "tipo": "chamada",
             "vaga": "01",
@@ -211,8 +211,8 @@ def notify_base():
     Body JSON esperado:
     {
         "baseId": "xvtFbdOurhdNKVY08rDw",
-        "title": "🚛 Você foi escalado!",
-        "body": "Você está escalado! Siga para o galpão e aguarde instruções.",
+        "title": "Você está na escala de hoje",
+        "body": "Você foi escalado. Siga para o galpão e aguarde a chamada.",
         "data": {
             "tipo": "escalacao"
         }
@@ -333,24 +333,24 @@ def notify_status_change():
 
         # Mensagens para o motorista (como na Cloud Function)
         status_messages = {
-            "A_CAMINHO": "Você está a caminho do galpão",
-            "CHEGUEI": "Você chegou ao galpão. O admin foi notificado. Aguarde instruções.",
-            "PROXIMO": "Você está próximo",
-            "IR_ESTACIONAMENTO": "Vá para o ESTACIONAMENTO e aguarde",
-            "ESTACIONAMENTO": "Você está no estacionamento",
-            "CARREGANDO": "Subir agora para carregar",
-            "CONCLUIDO": "Carregamento concluído! Ótimo trabalho!",
+            "A_CAMINHO": "Siga para o galpão e aguarde a chamada.",
+            "CHEGUEI": "O galpão já foi avisado. Aguarde a chamada para a vaga.",
+            "PROXIMO": "Você é o próximo. Fique atento à chamada.",
+            "IR_ESTACIONAMENTO": "Aguarde lá até ser chamado para a vaga.",
+            "ESTACIONAMENTO": "Aguarde a chamada para a vaga.",
+            "CARREGANDO": "Vá agora para a vaga indicada no app.",
+            "CONCLUIDO": "Pronto! Boa rota.",
         }
-        mensagem_motorista = status_messages.get(status) or f"Status atualizado para {status}"
+        mensagem_motorista = status_messages.get(status) or "Abra o app para ver os detalhes."
 
         titulos = {
-            "IR_ESTACIONAMENTO": "🅿️ Chamada para Estacionamento",
-            "CARREGANDO": "🚚 Chamada para Carregamento",
-            "CONCLUIDO": "✅ Carregamento Concluído",
-            "CHEGUEI": "📍 Chegou ao Galpão",
-            "ESTACIONAMENTO": "🅿️ No Estacionamento",
+            "IR_ESTACIONAMENTO": "Vá para o estacionamento",
+            "CARREGANDO": "Sua vez de carregar",
+            "CONCLUIDO": "Carregamento concluído",
+            "CHEGUEI": "Chegada registrada",
+            "ESTACIONAMENTO": "Você está no estacionamento",
         }
-        titulo_motorista = titulos.get(status) or "📍 Status Atualizado"
+        titulo_motorista = titulos.get(status) or "Seu status mudou"
 
         # 1. Notificar motorista (token_info já lido na checagem de autorização)
         if token_info:
@@ -378,7 +378,7 @@ def notify_status_change():
             if admin_tokens:
                 resultado = sender.send_to_multiple_tokens(
                     tokens=admin_tokens,
-                    title="📢 Atualização de Motorista",
+                    title="Atualização da operação",
                     body=admin_msg,
                     data={"type": "motorista_update", "motoristaId": motorista_id, "status": status}
                 )
