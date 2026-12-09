@@ -18,6 +18,8 @@ import json
 import time
 import hashlib
 import difflib
+import threading
+from zoneinfo import ZoneInfo
 import bcrypt
 from datetime import datetime, timezone
 import requests as http_requests
@@ -1133,6 +1135,94 @@ def usuarios_atualizar():
         return jsonify({"ok": True}), 200
     except Exception as e:
         return _erro_interno("usuarios/atualizar", e)
+
+
+FUSO_BR = ZoneInfo('America/Sao_Paulo')
+STATUS_INICIAL_MSG = "Aguardando instruções"
+
+
+def _executar_reset_diario(hoje: str, meia_noite_ms: int) -> int:
+    """Apaga escalas de dias anteriores e volta para A_CAMINHO os status que
+    não mudaram hoje (disparo atrasado não apaga a operação do dia).
+    Retorna quantas bases falharam."""
+    db = reader.db
+    falhas = 0
+    for base in db.collection('bases').stream():
+        try:
+            lote, n = db.batch(), 0
+
+            def somar():
+                nonlocal lote, n
+                n += 1
+                if n == 450:
+                    lote.commit()
+                    lote, n = db.batch(), 0
+
+            for esc in base.reference.collection('escalas').stream():
+                if str((esc.to_dict() or {}).get('data') or '') < hoje:
+                    lote.delete(esc.reference)
+                    somar()
+            for st in base.reference.collection('status_motoristas').stream():
+                d = st.to_dict() or {}
+                if (d.get('atualizadoEm') or 0) >= meia_noite_ms:
+                    continue
+                if d.get('estado') == 'A_CAMINHO' and d.get('mensagem') == STATUS_INICIAL_MSG:
+                    continue
+                lote.set(st.reference, _status_inicial(base.id, st.id))
+                somar()
+            if n:
+                lote.commit()
+        except Exception as e:
+            falhas += 1
+            print(f"❌ reset diário base {base.id}: {e}")
+    return falhas
+
+
+@app.route('/manutencao/reset-diario', methods=['POST'])
+def reset_diario():
+    """Disparado pelo app à meia-noite (qualquer aparelho logado). Roda uma
+    vez por dia para todas as bases; os aparelhos não têm mais acesso a
+    outras bases para fazer isso por conta própria."""
+    try:
+        initialize_services()
+        _uid, err = _verify_firebase_token()
+        if err:
+            return jsonify(err[0]), err[1]
+        if not _dentro_do_limite(('reset-diario',), 12, 3600):
+            return jsonify({"ok": True, "executado": False}), 200
+
+        agora = datetime.now(FUSO_BR)
+        hoje = agora.strftime('%Y-%m-%d')
+        meia_noite_ms = int(agora.replace(hour=0, minute=0, second=0, microsecond=0).timestamp() * 1000)
+        ref = reader.db.collection('controle').document('reset_diario')
+
+        @firestore.transactional
+        def capturar(tx) -> bool:
+            snap = ref.get(transaction=tx)
+            if snap.exists and (snap.to_dict() or {}).get('ultimoReset') == hoje:
+                return False
+            tx.set(ref, {"ultimoReset": hoje, "atualizadoEm": _agora_ms()})
+            return True
+
+        if not capturar(reader.db.transaction()):
+            return jsonify({"ok": True, "executado": False}), 200
+
+        def rodar():
+            try:
+                falhas = _executar_reset_diario(hoje, meia_noite_ms)
+            except Exception as e:
+                print(f"❌ reset diário: {e}")
+                falhas = 1
+            if falhas:
+                # Libera para outro aparelho tentar de novo
+                ref.set({"ultimoReset": "", "atualizadoEm": _agora_ms()})
+            else:
+                print(f"✅ reset diário {hoje} concluído")
+
+        threading.Thread(target=rodar, daemon=True).start()
+        return jsonify({"ok": True, "executado": True}), 202
+    except Exception as e:
+        return _erro_interno("manutencao/reset-diario", e)
 
 
 @app.route('/location/request', methods=['POST'])

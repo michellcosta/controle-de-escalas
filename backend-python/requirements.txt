@@ -30,3 +30,4 @@ bcrypt>=4.1.0
 
 # OpenAI SDK para o Assistente (GPT-4o-mini)
 openai>=1.30.0
+tzdata>=2024.1
