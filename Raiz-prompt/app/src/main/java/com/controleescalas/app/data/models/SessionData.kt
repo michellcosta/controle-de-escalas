@@ -12,7 +12,9 @@ data class SavedSession(
     val baseName: String,         // Nome da transportadora
     val userName: String,         // Nome do usuário
     val userRole: String,         // Papel: admin, auxiliar, motorista
-    val lastAccessTimestamp: Long = System.currentTimeMillis() // Última vez que usou
+    val lastAccessTimestamp: Long = System.currentTimeMillis(), // Última vez que usou
+    // Preenche o login quando a conta precisa confirmar o PIN no servidor
+    val telefone: String = ""
 )
 
 /**
@@ -41,7 +43,10 @@ data class UserSessions(
         val updatedSessions = if (existingIndex >= 0) {
             // Atualizar sessão existente
             sessions.toMutableList().apply {
-                set(existingIndex, session.copy(lastAccessTimestamp = System.currentTimeMillis()))
+                set(existingIndex, session.copy(
+                    lastAccessTimestamp = System.currentTimeMillis(),
+                    telefone = session.telefone.ifBlank { sessions[existingIndex].telefone }
+                ))
             }
         } else {
             // Adicionar nova sessão

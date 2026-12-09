@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.controleescalas.app.data.ServidorAuth
 import com.controleescalas.app.data.SessionManager
 import com.controleescalas.app.data.models.SavedSession
 import com.controleescalas.app.ui.components.CustomTextField
@@ -156,6 +157,7 @@ fun AccountSelectionScreen(
     var showLoginDialog by remember { mutableStateOf(false) }
     var telefone by remember { mutableStateOf("") }
     var pin by remember { mutableStateOf("") }
+    var confirmarPinDe by remember { mutableStateOf<String?>(null) }
     
     val isLoading by loginViewModel.isLoading.collectAsState()
     val error by loginViewModel.error.collectAsState()
@@ -173,9 +175,10 @@ fun AccountSelectionScreen(
                         baseId = result.baseId,
                         baseName = result.baseName.ifBlank { "Transportadora" },
                         userName = result.nome,
-                        userRole = result.papel
+                        userRole = result.papel,
+                        telefone = telefone.filter { it.isDigit() }
                     )
-                    
+
                     // Aguardar salvamento antes de navegar
                     scope.launch {
                         sessionManager.saveSession(session)
@@ -187,6 +190,7 @@ fun AccountSelectionScreen(
                         telefone = ""
                         pin = ""
                         loginViewModel.clearMessages()
+                        confirmarPinDe = null
                         
                         // Navegar para a tela apropriada
                         onAccountSelected(session)
@@ -270,6 +274,14 @@ fun AccountSelectionScreen(
                                 accounts = sessions,
                                 onAccountClick = { session ->
                                     scope.launch {
+                                        if (!ServidorAuth.temAcesso(session.baseId, session.userId)) {
+                                            // Conta salva antes do login no servidor: confirmar o PIN uma vez
+                                            telefone = session.telefone
+                                            pin = ""
+                                            confirmarPinDe = session.userName
+                                            showLoginDialog = true
+                                            return@launch
+                                        }
                                         sessionManager.saveSession(session)
                                         onAccountSelected(session)
                                     }
@@ -277,6 +289,7 @@ fun AccountSelectionScreen(
                                 onRemoveAccount = { session ->
                                     scope.launch {
                                         sessionManager.removeSession(session.userId, session.baseId)
+                                        ServidorAuth.sair(session.baseId)
                                     }
                                 }
                             )
@@ -305,11 +318,12 @@ fun AccountSelectionScreen(
                 telefone = ""
                 pin = ""
                 loginViewModel.clearMessages()
+                confirmarPinDe = null
             },
             containerColor = Color.White,
             title = {
                 Text(
-                    "Adicionar Nova Conta",
+                    if (confirmarPinDe != null) "Confirme seu PIN" else "Adicionar Nova Conta",
                     color = TextBlack,
                     fontWeight = FontWeight.Bold
                 )
@@ -321,6 +335,13 @@ fun AccountSelectionScreen(
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
                 ) {
+                    confirmarPinDe?.let { nome ->
+                        Text(
+                            "Por segurança, digite o PIN de $nome uma vez para continuar.",
+                            color = TextGrayLightMode,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
                     CustomTextField(
                         value = telefone,
                         onValueChange = { if (!isLoading) telefone = it },
@@ -381,6 +402,7 @@ fun AccountSelectionScreen(
                         telefone = ""
                         pin = ""
                         loginViewModel.clearMessages()
+                        confirmarPinDe = null
                     }
                 ) {
                     Text("Cancelar", color = TextGrayLightMode)

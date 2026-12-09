@@ -24,7 +24,7 @@ import com.controleescalas.app.ui.components.SectionHeader
 import com.controleescalas.app.ui.theme.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
-import java.security.MessageDigest
+import com.controleescalas.app.data.ServidorAuth
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -304,66 +304,24 @@ fun AlterarPinDialog(
                                 return@launch
                             }
                             
-                            if (novoPin.length != 4) {
-                                onError("O PIN deve ter 4 dígitos")
+                            if (novoPin.length !in 4..8 || !novoPin.all { it.isDigit() }) {
+                                onError("O PIN deve ter de 4 a 8 números")
                                 return@launch
                             }
-                            
+
                             if (novoPin != confirmarPin) {
                                 onError("Os PINs não coincidem")
                                 return@launch
                             }
-                            
-                            // Buscar superadmin e verificar PIN atual
-                            val basesSnapshot = firestore.collection("bases").get().await()
-                            var superAdminDoc: com.google.firebase.firestore.DocumentSnapshot? = null
-                            var baseId: String? = null
-                            
-                            for (baseDoc in basesSnapshot.documents) {
-                                val bid = baseDoc.id
-                                val doc = firestore
-                                    .collection("bases")
-                                    .document(bid)
-                                    .collection("motoristas")
-                                    .document(superAdminId)
-                                    .get()
-                                    .await()
-                                
-                                if (doc.exists()) {
-                                    val motorista = doc.toObject(Motorista::class.java)
-                                    if (motorista?.papel == "superadmin") {
-                                        superAdminDoc = doc
-                                        baseId = bid
-                                        break
-                                    }
-                                }
-                            }
-                            
-                            if (superAdminDoc == null || baseId == null) {
-                                onError("Superadmin não encontrado")
+
+                            val baseId = ServidorAuth.baseDaConta(superAdminId)
+                            if (baseId == null) {
+                                onError("Entre de novo com seu PIN para alterar a senha")
                                 return@launch
                             }
-                            
-                            // Verificar PIN atual (hash simples)
-                            val pinAtualHash = hashPin(pinAtual)
-                            val pinArmazenado = superAdminDoc.getString("pinHash") ?: ""
-                            
-                            if (pinAtualHash != pinArmazenado) {
-                                onError("PIN atual incorreto")
-                                return@launch
-                            }
-                            
-                            // Atualizar PIN
-                            val novoPinHash = hashPin(novoPin)
-                            firestore
-                                .collection("bases")
-                                .document(baseId)
-                                .collection("motoristas")
-                                .document(superAdminId)
-                                .update("pinHash", novoPinHash)
-                                .await()
-                            
-                            onSuccess()
+                            // PIN atual conferido no servidor
+                            val resposta = ServidorAuth.trocarMeuPin(baseId, pinAtual, novoPin)
+                            if (resposta.ok) onSuccess() else onError(resposta.erro ?: "Erro ao alterar PIN")
                         } catch (e: Exception) {
                             onError("Erro ao alterar PIN: ${e.message}")
                         } finally {
@@ -392,15 +350,5 @@ fun AlterarPinDialog(
         },
         containerColor = Color.White
     )
-}
-
-/**
- * Hash simples do PIN (SHA-256)
- * Em produção, usar bcrypt via Cloud Function
- */
-private fun hashPin(pin: String): String {
-    val digest = MessageDigest.getInstance("SHA-256")
-    val hash = digest.digest(pin.toByteArray())
-    return hash.joinToString("") { "%02x".format(it) }
 }
 

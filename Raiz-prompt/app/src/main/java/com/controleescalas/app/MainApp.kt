@@ -6,7 +6,6 @@ import android.util.Log
 import com.google.firebase.FirebaseApp
 import androidx.work.*
 import com.controleescalas.app.data.DailyResetWorker
-import com.controleescalas.app.data.repositories.SuperAdminRepository
 import com.controleescalas.app.utils.BrasilDate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -46,9 +45,6 @@ class MainApp : Application() {
         // Agendar reset diário
         agendarResetDiario()
 
-        // Inicializar Super Admin único
-        inicializarSuperAdmin()
-
         // GATE DE VERSÃO: registrar versionCode antes de qualquer escrita no Firestore
         // (as rules negam escrita para apps sem a claim de versão)
         registrarVersaoNoStartup()
@@ -67,33 +63,6 @@ class MainApp : Application() {
         // é negada pelas rules e o push ficava perdido para a sessão).
         versaoRegistrada = CoroutineScope(Dispatchers.IO).async {
             com.controleescalas.app.data.VersaoGate.registrar()
-        }
-    }
-    
-    /**
-     * Inicializar o Super Admin único do sistema
-     */
-    private fun inicializarSuperAdmin() {
-        // Executar em background para não bloquear o onCreate
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                // A verificação lê todas as bases e é custosa em cota do Firestore.
-                // Basta rodar uma vez por instalação; nas demais aberturas o app pula direto.
-                val prefs = getSharedPreferences("cota_firestore", android.content.Context.MODE_PRIVATE)
-                if (prefs.getBoolean("superadmin_verificado", false)) {
-                    println("⏭️ MainApp: Super Admin já verificado nesta instalação — pulando verificação")
-                    return@launch
-                }
-
-                val superAdminRepository = SuperAdminRepository()
-                superAdminRepository.ensureSuperAdminExists()
-
-                prefs.edit().putBoolean("superadmin_verificado", true).apply()
-                println("✅ MainApp: Verificação do Super Admin concluída (não roda de novo nesta instalação)")
-            } catch (e: Exception) {
-                Log.e("MainApp", "❌ Erro ao inicializar super admin: ${e.message}", e)
-                println("❌ MainApp: Erro ao inicializar super admin: ${e.message}")
-            }
         }
     }
     

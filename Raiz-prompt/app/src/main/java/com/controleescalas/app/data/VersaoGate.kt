@@ -33,7 +33,9 @@ object VersaoGate {
             // Fast path: claim já registrada e suficiente (persiste no servidor)
             val tokenResult = user.getIdToken(false).await()
             val vAtual = (tokenResult?.claims?.get("v") as? Number)?.toInt() ?: 0
-            if (vAtual >= 12) return true
+            // Compara com a PRÓPRIA versão: um mínimo fixo deixaria a claim
+            // velha valendo quando o backend/rules sobem o mínimo
+            if (vAtual >= BuildConfig.VERSION_CODE) return true
 
             val api = NotificationApiService()
             val idToken = tokenResult?.token ?: return false

@@ -2,217 +2,190 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // ==== FUNÇÕES AUXILIARES ====
-
-    // Verifica se o token do usuário tem o baseId correto
-    function isMemberOfBase(baseId) {
-      return request.auth != null && request.auth.token.baseId == baseId;
-    }
-
-    // Verifica se é admin ou ajudante daquela base específica
-    function isAdminOfBase(baseId) {
-      return isMemberOfBase(baseId) &&
-             (request.auth.token.papel == 'admin' || request.auth.token.papel == 'ajudante');
-    }
-
-    // Verifica se o usuário está acessando seus próprios dados
-    function isSameUser(userId) {
-      return request.auth != null && request.auth.uid == userId;
-    }
-
-    function isSuperadmin() {
-      // FUTURO: checar custom claims / campo no perfil global se necessário
-      return false;
-    }
-
-    // ==== GATE DE VERSÃO ====
-    // O app registra o próprio versionCode no backend (/registrar_versao), que
-    // grava a custom claim "v" no usuário. LEITURA E ESCRITA exigem v >= 12:
-    // aparelhos com app antigo não usam o banco em absoluto — veem apenas o
-    // aviso de atualização (que vem do GitHub, não daqui).
+    // ==== QUEM É O USUÁRIO ====
+    // O backend (/auth/login) confere o PIN e grava no token do Firebase:
+    //   v  = versionCode do app (gate de versão, /registrar_versao)
+    //   b  = { baseId: papel }        bases em que este aparelho entrou
+    //   m  = { baseId: motoristaId }  quem ele é em cada base
+    //   sa = true                     superadmin
+    // O backend usa o Admin SDK e não passa por estas regras (login,
+    // cadastro de usuários, PIN, criação de base, reset diário).
     //
     // ATENÇÃO (medido em produção em 19/11/2026): operação NEGADA por regra
-    // CONTINUA CONSUMINDO a cota diária. O gate protege os dados, mas quem
-    // para o gasto é o APP DESISTIR de tentar (backoff no MotoristaRepository).
-    function podeEscrever() {
-      return request.auth != null &&
-             request.auth.token.get('v', 0) >= 12;
+    // CONTINUA CONSUMINDO a cota diária. Quem para o gasto é o app desistir
+    // de tentar (backoff no MotoristaRepository).
+
+    function versaoOk() {
+      return request.auth != null && request.auth.token.get('v', 0) >= 21;
     }
 
-    // ==== REGRAS ====
-
-    // REGRA GLOBAL PARA COLLECTION GROUP "motoristas"
-    match /{path=**}/motoristas/{userId} {
-      allow read: if podeEscrever();
-      allow write: if podeEscrever();
+    function superadmin() {
+      return versaoOk() && request.auth.token.get('sa', false) == true;
     }
 
-    // REGRA GLOBAL PARA COLLECTION GROUP "escalas" (estatísticas consultam o grupo inteiro)
+    function papelNa(baseId) {
+      return request.auth.token.get('b', {}).get(baseId, '');
+    }
+
+    function membro(baseId) {
+      return superadmin() || (versaoOk() && papelNa(baseId) != '');
+    }
+
+    // Admin, auxiliar e ajudante: operam a base (escala, status, configuração)
+    function equipe(baseId) {
+      return superadmin() ||
+             (versaoOk() && papelNa(baseId) in ['admin', 'auxiliar', 'ajudante', 'superadmin']);
+    }
+
+    // O próprio usuário (doc bases/{baseId}/motoristas/{motoristaId})
+    function souEu(baseId, motoristaId) {
+      return versaoOk() && motoristaId != '' &&
+             request.auth.token.get('m', {}).get(baseId, '') == motoristaId;
+    }
+
+    function soMudou(campos) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(campos);
+    }
+
+    // ==== CONSULTAS EM GRUPO (estatísticas e telas do superadmin) ====
+    // Estas regras somam às das subcoleções: não liberam nada para quem
+    // não é superadmin.
+    match /{path=**}/motoristas/{motoristaId} {
+      allow read: if superadmin();
+    }
     match /{path=**}/escalas/{escalaId} {
-      allow read: if podeEscrever();
+      allow read: if superadmin();
     }
-
-    // REGRA GLOBAL PARA COLLECTION GROUP "statusMotoristas" (consultas legadas/migração)
     match /{path=**}/statusMotoristas/{motoristaId} {
-      allow read: if podeEscrever();
+      allow read: if superadmin();
     }
 
-    // Cada documento em /bases/{baseId} representa uma base
+    // ==== BASES ====
+    // Criar base é pelo backend; aprovar, editar e excluir é do superadmin
     match /bases/{baseId} {
-      allow read: if podeEscrever();
-      allow write: if podeEscrever();
+      allow get: if membro(baseId);
+      allow list, write: if superadmin();
 
-      // SUBCOLECAO motoristas
-      match /motoristas/{userId} {
-        allow read: if podeEscrever();
-        allow write: if podeEscrever();
+      // Cadastro, papel, telefone e PIN são só pelo backend. O próprio
+      // usuário só atualiza o token de notificação.
+      match /motoristas/{motoristaId} {
+        allow read: if membro(baseId);
+        allow update: if superadmin() ||
+                         (souEu(baseId, motoristaId) && soMudou(['fcmToken']));
+        allow create, delete: if superadmin();
       }
 
-      // SUBCOLECAO escalaHoje
-      match /escalaHoje/{turnoId} {
-        allow read: if podeEscrever();
-        allow write: if podeEscrever();
-      }
-
-      // SUBCOLECAO statusMotoristas
-      match /statusMotoristas/{motoristaId} {
-        allow read: if podeEscrever();
-        allow write: if podeEscrever();
-      }
-
-      // SUBCOLECAO status_motoristas (permitir queries para migração)
-      // Sem trava por documento: com o gate, app antigo já está barrado; uma
-      // trava pontual só converte o loop do app em tempestade de retry negado
-      // (que continua consumindo cota — ver aviso no gate de versão).
+      // Motorista grava o próprio status (chegada, confirmação, geofence);
+      // a equipe grava o de qualquer motorista da base
       match /status_motoristas/{motoristaId} {
-        allow read, list: if podeEscrever();
-        allow write: if podeEscrever();
+        allow read: if membro(baseId);
+        allow write: if equipe(baseId) || souEu(baseId, motoristaId);
       }
 
-      // SUBCOLECAO configuracao
-      match /configuracao/{docId} {
-        allow read: if podeEscrever();
-        allow write: if podeEscrever();
-      }
-
-      // SUBCOLECAO location_responses (admin/assistente escuta ETA após solicitar localização)
       match /location_responses/{motoristaId} {
-        allow read: if podeEscrever();
-        allow write: if podeEscrever();
+        allow read: if membro(baseId);
+        allow write: if equipe(baseId) || souEu(baseId, motoristaId);
       }
 
-      // SUBCOLECAO escalas (NOVO)
-      match /escalas/{escalaId} {
-        allow read: if podeEscrever();
-        allow write: if podeEscrever();
+      // Fallback legado de token FCM
+      match /usuarios/{userId} {
+        allow read: if membro(baseId);
+        allow write: if equipe(baseId) || souEu(baseId, userId);
       }
 
-      // SUBCOLECAO quinzenas (NOVO)
-      match /quinzenas/{quinzenaId} {
-        allow read: if podeEscrever();
-        allow write: if podeEscrever();
-      }
-
-      // SUBCOLECAO disponibilidades (NOVO)
-      match /disponibilidades/{disponibilidadeId} {
-        allow read: if podeEscrever();
-        allow write: if podeEscrever();
-      }
-
-      // SUBCOLECAO devolucoes (NOVO)
+      // Devoluções: o motorista registra e exclui as dele; não há edição
       match /devolucoes/{devolucaoId} {
-        // Qualquer usuário com app atualizado pode criar devoluções
-        // A validação do motoristaId e baseId é feita no código do app
-        allow create: if podeEscrever()
-                      && request.resource.data.baseId == baseId;
-
-        // Apenas apps atualizados leem devoluções
-        allow read: if podeEscrever();
-
-        // Motoristas podem excluir apenas suas próprias devoluções
-        // A validação é feita no código do app
-        allow delete: if podeEscrever();
-
-        // Não permitir update (devoluções são imutáveis após criação)
+        allow read: if membro(baseId);
+        allow create: if membro(baseId) &&
+                         request.resource.data.baseId == baseId &&
+                         (equipe(baseId) ||
+                          souEu(baseId, request.resource.data.motoristaId));
+        allow delete: if equipe(baseId) ||
+                         souEu(baseId, resource.data.motoristaId);
         allow update: if false;
       }
 
-      // SUBCOLECAO usuarios (fallback legado: tokens FCM e dados de sessão)
-      match /usuarios/{userId} {
-        allow read: if podeEscrever();
-        allow write: if podeEscrever();
+      // Operação da base: todos leem, a equipe grava
+      match /escalas/{escalaId} {
+        allow read: if membro(baseId);
+        allow write: if equipe(baseId);
       }
-
-      // SUBCOLECAO avisos_enviados (histórico de avisos/notificações enviadas)
+      match /configuracao/{docId} {
+        allow read: if membro(baseId);
+        allow write: if equipe(baseId);
+      }
       match /avisos_enviados/{avisoId} {
-        allow read: if podeEscrever();
-        allow write: if podeEscrever();
+        allow read: if membro(baseId);
+        allow write: if equipe(baseId);
+      }
+      match /statusMotoristas/{motoristaId} {
+        allow read: if membro(baseId);
+        allow write: if equipe(baseId);
+      }
+      match /quinzenas/{quinzenaId} {
+        allow read: if membro(baseId);
+        allow write: if equipe(baseId);
+      }
+      match /disponibilidades/{disponibilidadeId} {
+        allow read: if membro(baseId);
+        allow write: if equipe(baseId);
       }
     }
 
-    // ==== COLECAO RAIZ: disponibilidades ====
-    // Disponibilidades são armazenadas na raiz: disponibilidades/{baseId}_{data}
-    // Motoristas precisam ler para ver suas solicitações
+    // ==== COLEÇÕES NA RAIZ ====
+
+    // ID: {baseId}_{data}. Motoristas criam o dia e marcam a própria resposta.
     match /disponibilidades/{disponibilidadeId} {
-      allow read: if podeEscrever();
-      allow write: if podeEscrever(); // Admin cria, motoristas atualizam suas respostas
+      allow get: if membro(disponibilidadeId.split('_')[0]);
+      allow list: if membro(resource.data.baseId);
+      allow create, update: if membro(disponibilidadeId.split('_')[0]);
+      allow delete: if equipe(disponibilidadeId.split('_')[0]);
     }
 
-    // ==== COLECAO RAIZ: quinzenas ====
-    // Quinzenas são armazenadas na raiz: quinzenas/{baseId}_{motoristaId}_{mes}_{ano}
-    // Motoristas precisam ler e escrever suas próprias quinzenas
+    // ID: {baseId}_{motoristaId}_{mes}_{ano}. O motorista grava a dele.
     match /quinzenas/{quinzenaId} {
-      allow read: if podeEscrever();
-      allow write: if podeEscrever();
+      allow get: if membro(quinzenaId.split('_')[0]);
+      allow list: if membro(resource.data.baseId);
+      allow write: if equipe(quinzenaId.split('_')[0]) ||
+                      souEu(quinzenaId.split('_')[0], quinzenaId.split('_')[1]);
     }
 
-    // ==== COLECAO RAIZ: feedbacks ====
-    // Feedbacks são armazenados na raiz: feedbacks/{feedbackId}
-    // Admins podem criar e ler seus próprios feedbacks
-    // Super admins podem ler todos e atualizar (marcar como lido, curtir)
+    // Admin envia, edita e exclui os próprios; superadmin lê e marca como lido/curtido
     match /feedbacks/{feedbackId} {
-      // Permitir criar feedback se estiver logado (admin)
-      allow create: if podeEscrever();
-
-      // Permitir ler se for o próprio admin que criou OU se for super admin
-      allow read: if podeEscrever();
-
-      // Permitir atualizar apenas para super admin (marcar como lido, curtir)
-      // Na prática, qualquer usuário logado pode atualizar (será validado no código)
-      allow update: if podeEscrever();
-
-      // Permitir deletar (admin pode deletar seus próprios, super admin pode deletar qualquer)
-      allow delete: if podeEscrever();
+      allow create: if equipe(request.resource.data.baseId) &&
+                       souEu(request.resource.data.baseId, request.resource.data.adminId);
+      allow read: if superadmin() || equipe(resource.data.baseId);
+      allow update: if superadmin() ||
+                       (souEu(resource.data.baseId, resource.data.adminId) && soMudou(['mensagem']));
+      allow delete: if superadmin() || souEu(resource.data.baseId, resource.data.adminId);
     }
 
-    // ==== COLECAO RAIZ: sistema ====
-    // Configurações do sistema (monetização, etc.)
+    // Configuração global (monetização, planos): todos leem, superadmin grava
     match /sistema/{docId} {
-      // Apenas super admin pode ler/escrever
-      // Por enquanto, permitir para qualquer usuário com app atualizado (será validado no código)
-      allow read: if podeEscrever();
-      allow write: if podeEscrever();
+      allow read: if versaoOk();
+      allow write: if superadmin();
     }
 
-    // ==== COLECAO RAIZ: controle ====
-    // controle/reset_diario garante que o reset diário execute em apenas um aparelho
-    match /controle/{docId} {
-      allow read: if podeEscrever();
-      allow write: if podeEscrever();
-    }
-
-    // ==== COLECAO RAIZ: usuarios ====
-    // Perfil do usuário autenticado (nome/papel usados no histórico de avisos e no assistente)
-    match /usuarios/{userId} {
-      allow read: if podeEscrever();
-      allow write: if podeEscrever();
-    }
-
-    // ==== COLECAO RAIZ: historico_acoes ====
-    // Registro de ações do sistema
     match /historico_acoes/{acaoId} {
-      allow read: if podeEscrever();
-      allow write: if podeEscrever();
+      allow read, write: if superadmin();
+    }
+
+    // Reset diário: feito pelo backend
+    match /controle/{docId} {
+      allow read, write: if superadmin();
+    }
+
+    // Credenciais (bcrypt) e tentativas de login: só o backend
+    match /credenciais/{docId} {
+      allow read, write: if false;
+    }
+    match /login_tentativas/{docId} {
+      allow read, write: if false;
+    }
+
+    // Perfil do próprio usuário (nome/papel no histórico e no assistente)
+    match /usuarios/{userId} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
     }
   }
 }

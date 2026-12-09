@@ -27,15 +27,19 @@ class FeedbackViewModel : ViewModel() {
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error
 
+    // Base da última carga, para recarregar depois de enviar/editar/excluir
+    private var baseIdAtual = ""
+
     /**
      * Carregar feedbacks de um admin
      */
-    fun carregarMeusFeedbacks(adminId: String) {
+    fun carregarMeusFeedbacks(adminId: String, baseId: String) {
+        baseIdAtual = baseId
         viewModelScope.launch {
             try {
                 _isLoading.value = true
                 _error.value = null
-                val feedbacks = repository.getMeusFeedbacks(adminId)
+                val feedbacks = repository.getMeusFeedbacks(adminId, baseId)
                 _feedbacks.value = feedbacks
             } catch (e: Exception) {
                 _error.value = "Erro ao carregar feedbacks: ${e.message}"
@@ -94,7 +98,7 @@ class FeedbackViewModel : ViewModel() {
                 if (feedbackId != null) {
                     _message.value = "Feedback enviado com sucesso!"
                     // Recarregar lista
-                    carregarMeusFeedbacks(adminId)
+                    carregarMeusFeedbacks(adminId, baseId)
                 } else {
                     _error.value = "Erro ao enviar feedback"
                 }
@@ -161,7 +165,7 @@ class FeedbackViewModel : ViewModel() {
                     if (isSuperAdmin) {
                         carregarTodosFeedbacks()
                     } else {
-                        carregarMeusFeedbacks(adminId)
+                        carregarMeusFeedbacks(adminId, baseIdAtual)
                     }
                 } else {
                     _error.value = "Erro ao editar feedback"
@@ -191,7 +195,7 @@ class FeedbackViewModel : ViewModel() {
                     if (isSuperAdmin) {
                         carregarTodosFeedbacks()
                     } else {
-                        carregarMeusFeedbacks(adminId)
+                        carregarMeusFeedbacks(adminId, baseIdAtual)
                     }
                 } else {
                     _error.value = "Erro ao excluir feedback"

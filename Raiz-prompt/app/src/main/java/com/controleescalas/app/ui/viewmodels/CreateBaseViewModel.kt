@@ -2,9 +2,7 @@ package com.controleescalas.app.ui.viewmodels
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.controleescalas.app.data.repositories.AuthRepository
-import com.controleescalas.app.data.repositories.BaseRepository
-import com.controleescalas.app.data.repositories.MotoristaRepository
+import com.controleescalas.app.data.ServidorAuth
 import com.controleescalas.app.ui.screens.CreateBaseData
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -15,10 +13,7 @@ import kotlinx.coroutines.launch
  * CreateBaseViewModel - Gerencia estado da tela de criação de base
  */
 class CreateBaseViewModel : ViewModel() {
-    private val baseRepository = BaseRepository()
-    private val motoristaRepository = MotoristaRepository()
-    private val authRepository = AuthRepository()
-    
+
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
     
@@ -38,32 +33,18 @@ class CreateBaseViewModel : ViewModel() {
             _success.value = null
             
             try {
-                // Verificar se telefone já existe
-                if (authRepository.telefoneExists(baseData.telefoneAdmin)) {
-                    _error.value = "Telefone já cadastrado em outra base"
-                    return@launch
-                }
-                
-                // Criar base
-                val baseId = baseRepository.createBase(baseData)
-                
-                if (baseId != null) {
-                    // Criar admin da base
-                    val adminId = motoristaRepository.createMotorista(
-                        baseId = baseId,
-                        nome = "Admin",
-                        telefone = baseData.telefoneAdmin,
-                        pin = authRepository.hashPin(baseData.pinAdmin),
-                        papel = "admin"
-                    )
-                    
-                    if (adminId != null) {
-                        _success.value = "SUCCESS" // Flag para mostrar diálogo de aprovação pendente
-                    } else {
-                        _error.value = "Base criada, mas erro ao criar admin"
-                    }
+                // Servidor cria base + admin e define o trial; o PIN não passa pelo Firestore
+                val resposta = ServidorAuth.criarBase(
+                    nomeTransportadora = baseData.nomeTransportadora,
+                    nomeBase = baseData.nomeBase,
+                    telefoneAdmin = baseData.telefoneAdmin,
+                    pinAdmin = baseData.pinAdmin,
+                    corTema = baseData.corTema
+                )
+                if (resposta.ok) {
+                    _success.value = "SUCCESS" // Flag para mostrar diálogo de aprovação pendente
                 } else {
-                    _error.value = "Erro ao criar base"
+                    _error.value = resposta.erro
                 }
             } catch (e: Exception) {
                 _error.value = "Erro ao criar base: ${e.message}"

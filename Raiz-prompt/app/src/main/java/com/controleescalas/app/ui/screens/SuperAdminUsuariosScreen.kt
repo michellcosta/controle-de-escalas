@@ -16,6 +16,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.controleescalas.app.data.FirebaseManager
+import com.controleescalas.app.data.ServidorAuth
 import com.controleescalas.app.data.models.Motorista
 import com.controleescalas.app.data.repositories.BaseRepository
 import com.controleescalas.app.data.repositories.MotoristaRepository
@@ -328,23 +329,15 @@ fun SuperAdminUsuariosScreen(
                     onClick = {
                         scope.launch {
                             try {
-                                // Gerar novo PIN aleatório (4 dígitos)
-                                val novoPin = (1000..9999).random().toString()
-                                
-                                // Hash do PIN (usando bcrypt no backend ou simples hash)
-                                // Por enquanto, vamos apenas atualizar no Firestore
-                                // Em produção, isso deveria ser feito via Cloud Function
-                                val firestore = FirebaseManager.firestore
-                                firestore
-                                    .collection("bases")
-                                    .document(admin.baseId)
-                                    .collection("motoristas")
-                                    .document(admin.id)
-                                    .update("pinHash", novoPin) // ⚠️ Em produção, usar hash
-                                    .await()
-                                
-                                message = "PIN resetado para: $novoPin"
-                                showResetPinDialog = null
+                                val novoPin = (100000..999999).random().toString()
+                                // Servidor grava em bcrypt (antes ia para o Firestore sem hash)
+                                val resposta = ServidorAuth.atualizarUsuario(admin.baseId, admin.id, pin = novoPin)
+                                if (resposta.ok) {
+                                    message = "PIN resetado para: $novoPin"
+                                    showResetPinDialog = null
+                                } else {
+                                    error = resposta.erro
+                                }
                             } catch (e: Exception) {
                                 error = "Erro ao resetar PIN: ${e.message}"
                             }
@@ -389,15 +382,13 @@ fun SuperAdminUsuariosScreen(
                     onClick = {
                         scope.launch {
                             try {
-                                val firestore = FirebaseManager.firestore
-                                firestore
-                                    .collection("bases")
-                                    .document(admin.baseId)
-                                    .collection("motoristas")
-                                    .document(admin.id)
-                                    .update("ativo", !admin.ativo)
-                                    .await()
-                                
+                                // Pelo servidor: desativar tira o acesso dos aparelhos do usuário
+                                val resposta = ServidorAuth.atualizarUsuario(admin.baseId, admin.id, ativo = !admin.ativo)
+                                if (!resposta.ok) {
+                                    error = resposta.erro
+                                    return@launch
+                                }
+
                                 // Atualizar lista local
                                 admins = admins.map {
                                     if (it.id == admin.id && it.baseId == admin.baseId) {

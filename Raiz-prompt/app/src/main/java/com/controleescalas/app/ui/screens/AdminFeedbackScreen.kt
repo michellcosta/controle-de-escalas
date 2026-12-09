@@ -63,7 +63,7 @@ fun AdminFeedbackScreen(
                 adminNome = motoristaNome ?: "Admin"
 
                 // Carregar feedbacks
-                viewModel.carregarMeusFeedbacks(adminId)
+                viewModel.carregarMeusFeedbacks(adminId, baseId)
             } catch (e: Exception) {
                 println("❌ Erro ao carregar dados: ${e.message}")
             }

@@ -2,7 +2,6 @@ package com.controleescalas.app.data.repositories
 
 import com.controleescalas.app.data.FirebaseManager
 import com.controleescalas.app.data.models.Base
-import com.controleescalas.app.ui.screens.CreateBaseData
 import kotlinx.coroutines.tasks.await
 
 /**
@@ -17,45 +16,8 @@ class BaseRepository {
     private val CACHE_DURATION_MS = 10 * 60 * 1000L // 10 minutos
 
     companion object {
-        private const val TRIAL_DIAS = 30
     }
 
-    /**
-     * Criar nova base (self-service: já ativa com trial de 30 dias)
-     */
-    suspend fun createBase(baseData: CreateBaseData): String? {
-        return try {
-            println("🏗️ BaseRepository: Criando base: ${baseData.nomeBase}")
-            
-            val agora = System.currentTimeMillis()
-            val fimTrial = agora + (TRIAL_DIAS * 24 * 60 * 60 * 1000L)
-            
-            val base = Base(
-                nome = baseData.nomeBase,
-                transportadora = baseData.nomeTransportadora,
-                corTema = baseData.corTema,
-                statusAprovacao = "ativa", // Self-service: já ativa, sem aprovação
-                plano = "trial",
-                dataInicioTrial = agora,
-                dataFimTrial = fimTrial
-            )
-            
-            val docRef = firestore.collection("bases").add(base).await()
-            val baseId = docRef.id
-            
-            println("✅ BaseRepository: Base criada com ID: $baseId")
-            
-            // Nota: A criação do admin será delegada ao AuthRepository ou MotoristaRepository
-            // para manter a separação de responsabilidades.
-            // Por enquanto, retornamos apenas o ID da base.
-            
-            baseId
-        } catch (e: Exception) {
-            println("❌ BaseRepository: Erro ao criar base: ${e.message}")
-            null
-        }
-    }
-    
     /**
      * Buscar base por ID
      */

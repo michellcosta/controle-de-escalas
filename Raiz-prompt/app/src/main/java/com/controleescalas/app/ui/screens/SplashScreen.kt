@@ -64,8 +64,11 @@ fun SplashScreen(
         if (lastSession != null) {
             // Validar se sessão ainda é válida
             val isValid = sessionManager.validateSession(lastSession)
-            
-            if (isValid) {
+
+            if (isValid && !com.controleescalas.app.data.ServidorAuth.temAcesso(lastSession.baseId, lastSession.userId)) {
+                // Conta salva antes do login no servidor: a seleção de contas pede o PIN
+                onNavigateToMain()
+            } else if (isValid) {
                 // Auto-login
                 onNavigateToApp(
                     lastSession.userId,

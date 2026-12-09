@@ -3,7 +3,7 @@ package com.controleescalas.app.ui.viewmodels
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.controleescalas.app.data.repositories.AuthRepository
+import com.controleescalas.app.data.ServidorAuth
 import com.controleescalas.app.data.repositories.MotoristaRepository
 import com.controleescalas.app.data.NotificationService
 import com.controleescalas.app.data.NotificationApiService
@@ -24,7 +24,6 @@ import kotlinx.coroutines.tasks.await
  */
 class AdminViewModel(application: Application) : AndroidViewModel(application) {
     private val motoristaRepository = MotoristaRepository()
-    private val authRepository = AuthRepository()
     private val notificationService = NotificationService(application.applicationContext)
     private val notificationApiService = NotificationApiService()
     
@@ -103,29 +102,19 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
             _error.value = null
             
             try {
-                // Verificar se telefone já existe
-                if (authRepository.telefoneExists(telefone)) {
-                    _error.value = "Telefone já cadastrado"
-                    return@launch
-                }
-                
-                println("🔵 Chamando motoristaRepository.createMotorista...")
-                val motoristaId = motoristaRepository.createMotorista(
+                val resposta = ServidorAuth.criarUsuario(
                     baseId = baseId,
                     nome = nome,
                     telefone = telefone,
-                    pin = authRepository.hashPin(pin), // Hash PIN before sending
+                    pin = pin,
                     papel = papel,
-                    modalidade = modalidade,
-                    criadoPor = criadoPor
+                    modalidade = modalidade
                 )
-                
-                if (motoristaId != null) {
-                    println("✅ Motorista criado com sucesso!")
+                if (resposta.ok) {
                     _message.value = "Motorista criado com sucesso!"
                     // Listener em tempo real atualizará automaticamente
                 } else {
-                    _error.value = "Erro ao criar motorista"
+                    _error.value = resposta.erro
                 }
             } catch (e: Exception) {
                 println("❌ Erro ao criar motorista: ${e.message}")
@@ -266,8 +255,8 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
     fun promoteToAuxiliar(userId: String, baseId: String) {
         viewModelScope.launch {
             try {
-                motoristaRepository.updateUserRole(userId, baseId, "auxiliar")
-                _message.value = "Usuário promovido a auxiliar"
+                val resposta = ServidorAuth.atualizarUsuario(baseId, userId, papel = "auxiliar")
+                if (resposta.ok) _message.value = "Usuário promovido a auxiliar" else _error.value = resposta.erro
                 // Listener em tempo real atualizará automaticamente
             } catch (e: Exception) {
                 _error.value = "Erro ao promover usuário: ${e.message}"
@@ -281,8 +270,8 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
     fun promoteToAdmin(userId: String, baseId: String) {
         viewModelScope.launch {
             try {
-                motoristaRepository.updateUserRole(userId, baseId, "admin")
-                _message.value = "Usuário promovido a admin"
+                val resposta = ServidorAuth.atualizarUsuario(baseId, userId, papel = "admin")
+                if (resposta.ok) _message.value = "Usuário promovido a admin" else _error.value = resposta.erro
                 // Listener em tempo real atualizará automaticamente
             } catch (e: Exception) {
                 _error.value = "Erro ao promover usuário: ${e.message}"
@@ -296,8 +285,8 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
     fun demoteToMotorista(userId: String, baseId: String) {
         viewModelScope.launch {
             try {
-                motoristaRepository.updateUserRole(userId, baseId, "motorista")
-                _message.value = "Usuário rebaixado a motorista"
+                val resposta = ServidorAuth.atualizarUsuario(baseId, userId, papel = "motorista")
+                if (resposta.ok) _message.value = "Usuário rebaixado a motorista" else _error.value = resposta.erro
                 // Listener em tempo real atualizará automaticamente
             } catch (e: Exception) {
                 _error.value = "Erro ao rebaixar usuário: ${e.message}"
@@ -311,8 +300,8 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
     fun demoteToAuxiliar(userId: String, baseId: String) {
         viewModelScope.launch {
             try {
-                motoristaRepository.updateUserRole(userId, baseId, "auxiliar")
-                _message.value = "Admin rebaixado a auxiliar"
+                val resposta = ServidorAuth.atualizarUsuario(baseId, userId, papel = "auxiliar")
+                if (resposta.ok) _message.value = "Admin rebaixado a auxiliar" else _error.value = resposta.erro
                 // Listener em tempo real atualizará automaticamente
             } catch (e: Exception) {
                 _error.value = "Erro ao rebaixar usuário: ${e.message}"
@@ -351,8 +340,8 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 
                 // Se passou nas validações, remover o usuário
-                motoristaRepository.removeUser(userId, baseId)
-                _message.value = "Usuário removido"
+                val resposta = ServidorAuth.atualizarUsuario(baseId, userId, ativo = false)
+                if (resposta.ok) _message.value = "Usuário removido" else _error.value = resposta.erro
                 // Listener em tempo real atualizará automaticamente
             } catch (e: Exception) {
                 _error.value = "Erro ao remover usuário: ${e.message}"
@@ -377,21 +366,21 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
             _error.value = null
             
             try {
-                val success = motoristaRepository.updateMotorista(
-                    motoristaId = motoristaId,
+                val resposta = ServidorAuth.atualizarUsuario(
                     baseId = baseId,
+                    motoristaId = motoristaId,
                     nome = nome,
                     telefone = telefone,
                     modalidade = modalidade,
-                    pin = pin, // Passar PIN se fornecido
-                    funcao = funcao // ✅ NOVO: Passar função se fornecido
+                    pin = pin,
+                    papel = funcao?.takeIf { it != "superadmin" }
                 )
                 
-                if (success) {
+                if (resposta.ok) {
                     _message.value = "Motorista atualizado com sucesso!"
                     // Listener em tempo real atualizará automaticamente
                 } else {
-                    _error.value = "Erro ao atualizar motorista"
+                    _error.value = resposta.erro
                 }
             } catch (e: Exception) {
                 _error.value = "Erro ao atualizar motorista: ${e.message}"

@@ -50,7 +50,6 @@ sealed class Routes(val route: String) {
     object AccountSelection : Routes("account_selection")
     object Main : Routes("main")
     object CreateBase : Routes("create_base")
-    object LoginExisting : Routes("login_existing")
     object DriverHome : Routes("driver_home")
     object AdminPanel : Routes("admin_panel")
     object OperationalDashboard : Routes("operational_dashboard")
@@ -232,69 +231,6 @@ fun AppNavHost() {
                         // Navegar de volta para MainScreen
                         navController.navigate(Routes.Main.route) {
                             popUpTo(Routes.CreateBase.route) { inclusive = true }
-                        }
-                    }
-                )
-            }
-
-            composable(Routes.LoginExisting.route) {
-                LoginExistingScreen(
-                    onLoginAsMotorista = { motoristaId, baseId ->
-                        println("✅ AppNav: Login como motorista - motoristaId='$motoristaId', baseId='$baseId'")
-                        // ✅ NOVO: Verificar status da base antes de permitir acesso
-                        scope.launch {
-                            try {
-                                val baseRepository = BaseRepository()
-                                val base = baseRepository.getBase(baseId)
-                                
-                                if (base == null || base.statusAprovacao != "ativa") {
-                                    println("⚠️ AppNav: Base $baseId não está ativa (status: ${base?.statusAprovacao})")
-                                    // Não navegar - o erro será mostrado pelo LoginExistingScreen
-                                    return@launch
-                                }
-                                
-                                currentUserId.value = motoristaId
-                                currentUserBaseId.value = baseId
-                                currentUserRole.value = "motorista"
-                                println("✅ AppNav: Valores salvos - currentUserId='${currentUserId.value}', currentUserBaseId='${currentUserBaseId.value}'")
-                                navController.navigate(Routes.DriverHome.route) {
-                                    popUpTo(Routes.Main.route) { inclusive = true }
-                                }
-                            } catch (e: Exception) {
-                                println("❌ AppNav: Erro ao verificar status da base: ${e.message}")
-                            }
-                        }
-                    },
-                    onLoginAsAdmin = { adminId, baseId ->
-                        // ✅ NOVO: Verificar status da base antes de permitir acesso
-                        scope.launch {
-                            try {
-                                val baseRepository = BaseRepository()
-                                val base = baseRepository.getBase(baseId)
-                                
-                                if (base == null || base.statusAprovacao != "ativa") {
-                                    println("⚠️ AppNav: Base $baseId não está ativa (status: ${base?.statusAprovacao})")
-                                    // Não navegar - o erro será mostrado pelo LoginExistingScreen
-                                    return@launch
-                                }
-                                
-                                currentUserId.value = adminId
-                                currentUserBaseId.value = baseId
-                                currentUserRole.value = "admin"
-                                navController.navigate(Routes.OperationalDashboard.route) {
-                                    popUpTo(Routes.Main.route) { inclusive = true }
-                                }
-                            } catch (e: Exception) {
-                                println("❌ AppNav: Erro ao verificar status da base: ${e.message}")
-                            }
-                        }
-                    },
-                    onLoginAsSuperAdmin = { superAdminId ->
-                        currentUserId.value = superAdminId
-                        currentUserBaseId.value = "" // Super admin não tem base própria
-                        currentUserRole.value = "superadmin"
-                        navController.navigate(Routes.BaseApproval.route) {
-                            popUpTo(Routes.Main.route) { inclusive = true }
                         }
                     }
                 )

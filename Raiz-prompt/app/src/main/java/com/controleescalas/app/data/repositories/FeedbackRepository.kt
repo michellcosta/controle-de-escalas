@@ -47,17 +47,19 @@ class FeedbackRepository {
     /**
      * Buscar feedbacks de um admin específico
      */
-    suspend fun getMeusFeedbacks(adminId: String): List<Feedback> {
+    suspend fun getMeusFeedbacks(adminId: String, baseId: String): List<Feedback> {
         return try {
+            // Filtro por baseId: as regras só liberam feedbacks da base do usuário.
+            // Ordena aqui para não exigir índice composto (adminId + baseId + data).
             val snapshot = feedbacksRef
+                .whereEqualTo("baseId", baseId)
                 .whereEqualTo("adminId", adminId)
-                .orderBy("data", com.google.firebase.firestore.Query.Direction.DESCENDING)
                 .get()
                 .await()
 
             snapshot.documents.mapNotNull { doc ->
                 converterDocumentoParaFeedback(doc)
-            }
+            }.sortedByDescending { it.data }
         } catch (e: Exception) {
             println("❌ FeedbackRepository: Erro ao buscar feedbacks: ${e.message}")
             emptyList()
