@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.runtime.*
@@ -36,6 +37,10 @@ import com.controleescalas.app.data.DevolucaoImageManager
 import com.controleescalas.app.ui.components.AppCard
 import com.controleescalas.app.ui.theme.*
 import com.controleescalas.app.ui.components.AppTopBar
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextAlign
+import com.controleescalas.app.ui.components.PremiumBackground
 import com.controleescalas.app.ui.viewmodels.DevolucaoViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -429,549 +434,159 @@ fun DriverDevolucaoHistoricoScreen(
     Scaffold(
         topBar = {
             AppTopBar(
-                title = "Histórico de Devoluções",
+                title = "Minhas devoluções",
                 navigationIcon = Icons.Default.ArrowBack,
-                onNavigationClick = onDismiss,
-                actions = {
-                    // Menu de 3 pontos com filtros
-                    Box {
-                        IconButton(onClick = { showFilterMenu = true }) {
-                            Icon(
-                                Icons.Default.MoreVert,
-                                contentDescription = "Filtros"
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = showFilterMenu,
-                            onDismissRequest = { showFilterMenu = false },
-                            modifier = Modifier.background(Color.White)
-                        ) {
-                            DropdownMenuItem(
-                                text = {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text("Hoje", color = if (filtroData == "hoje") MeliBlue else TextBlack)
-                                        if (filtroData == "hoje") {
-                                            Icon(
-                                                Icons.Default.Check,
-                                                contentDescription = null,
-                                                tint = MeliBlue,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    }
-                                },
-                                onClick = {
-                                    filtroData = if (filtroData == "hoje") null else "hoje"
-                                    showFilterMenu = false
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text("Esta Semana", color = if (filtroData == "semana") MeliBlue else TextBlack)
-                                        if (filtroData == "semana") {
-                                            Icon(
-                                                Icons.Default.Check,
-                                                contentDescription = null,
-                                                tint = MeliBlue,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    }
-                                },
-                                onClick = {
-                                    filtroData = if (filtroData == "semana") null else "semana"
-                                    showFilterMenu = false
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text("Este Mês", color = if (filtroData == "mes") MeliBlue else TextBlack)
-                                        if (filtroData == "mes") {
-                                            Icon(
-                                                Icons.Default.Check,
-                                                contentDescription = null,
-                                                tint = MeliBlue,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    }
-                                },
-                                onClick = {
-                                    filtroData = if (filtroData == "mes") null else "mes"
-                                    showFilterMenu = false
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text("Todos", color = if (filtroData == null) MeliBlue else TextBlack)
-                                        if (filtroData == null) {
-                                            Icon(
-                                                Icons.Default.Check,
-                                                contentDescription = null,
-                                                tint = MeliBlue,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    }
-                                },
-                                onClick = {
-                                    filtroData = null
-                                    showFilterMenu = false
-                                }
-                            )
-                            if (temFiltrosAtivos) {
-                                HorizontalDivider(color = TextGrayLightMode.copy(alpha = 0.3f))
-                                DropdownMenuItem(
-                                    text = {
-                                        Text("Limpar Filtros", color = TextGrayLightMode)
-                                    },
-                                    onClick = {
-                                        filtroData = null
-                                        idPacoteFiltro = ""
-                                        showFilterMenu = false
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
+                onNavigationClick = onDismiss
             )
         },
-        containerColor = Color.White
+        containerColor = Color.Transparent
     ) { paddingValues ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
-        ) {
+        PremiumBackground(modifier = Modifier.fillMaxSize()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(16.dp)
+                    .padding(paddingValues)
             ) {
-                when {
-                        isLoading && devolucoes.isEmpty() -> {
-                            // Loading inicial - mostrar spinner centralizado
-                            Box(
-                                modifier = Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.Center
-                            ) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 32.dp)
+                ) {
+                    // Busca + filtros por período
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = idPacoteFiltro,
+                                onValueChange = { idPacoteFiltro = it.filter { c -> c.isDigit() } },
+                                placeholder = { Text("Buscar pelo código do pacote", color = TextGrayLightMode) },
+                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = TextGrayLightMode) },
+                                trailingIcon = {
+                                    if (idPacoteFiltro.isNotBlank()) {
+                                        IconButton(onClick = { idPacoteFiltro = "" }) {
+                                            Icon(Icons.Default.Clear, contentDescription = "Limpar busca", tint = TextGrayLightMode)
+                                        }
+                                    }
+                                },
+                                singleLine = true,
+                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
+                                ),
+                                shape = RoundedCornerShape(24.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = TextBlack,
+                                    unfocusedTextColor = TextBlack,
+                                    focusedContainerColor = Color.White,
+                                    unfocusedContainerColor = Color.White,
+                                    focusedBorderColor = MeliBlue,
+                                    unfocusedBorderColor = CardBorderLight
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                val filtros = listOf(null to "Todas", "hoje" to "Hoje", "semana" to "Esta semana", "mes" to "Este mês")
+                                items(filtros.size) { i ->
+                                    val (valor, rotulo) = filtros[i]
+                                    FiltroPilula(rotulo, selecionado = filtroData == valor) { filtroData = valor }
+                                }
+                            }
+                        }
+                    }
+
+                    when {
+                        isLoading && devolucoes.isEmpty() -> item {
+                            Box(Modifier.fillMaxWidth().padding(vertical = 64.dp), contentAlignment = Alignment.Center) {
                                 CircularProgressIndicator(color = MeliBlue)
                             }
                         }
-                        devolucoes.isEmpty() && !temFiltrosAtivos -> {
-                            // Estado vazio sem filtros - com campo de pesquisa no scroll
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                                contentPadding = PaddingValues(bottom = 16.dp)
-                            ) {
-                                // Campo de pesquisa
-                                item {
-                                    OutlinedTextField(
-                                        value = idPacoteFiltro,
-                                        onValueChange = { idPacoteFiltro = it },
-                                        label = { Text("Buscar por ID do Pacote", color = TextGrayLightMode) },
-                                        placeholder = { Text("Digite o ID...", color = TextGrayLightMode.copy(alpha = 0.5f)) },
-                                        leadingIcon = {
-                                            Icon(
-                                                Icons.Default.Search,
-                                                contentDescription = "Buscar",
-                                                tint = MeliBlue
-                                            )
-                                        },
-                                        trailingIcon = {
-                                            if (idPacoteFiltro.isNotBlank()) {
-                                                IconButton(onClick = { idPacoteFiltro = "" }) {
-                                                    Icon(
-                                                        Icons.Default.Clear,
-                                                        contentDescription = "Limpar busca",
-                                                        tint = TextGrayLightMode
-                                                    )
-                                                }
-                                            }
-                                        },
-                                        singleLine = true,
-                                        colors = OutlinedTextFieldDefaults.colors(
-                                            focusedTextColor = TextBlack,
-                                            unfocusedTextColor = TextBlack,
-                                            focusedBorderColor = MeliBlue,
-                                            unfocusedBorderColor = CardBorderLight,
-                                            focusedLabelColor = MeliBlue,
-                                            unfocusedLabelColor = TextGrayLightMode
-                                        ),
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                }
-                                
-                                // Estado vazio
-                                item {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 64.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.spacedBy(16.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Inventory2,
-                                                contentDescription = "Nenhuma devolução",
-                                                modifier = Modifier.size(64.dp),
-                                                tint = TextGrayLightMode
-                                            )
-                                            Text(
-                                                "Nenhuma devolução registrada",
-                                                color = TextGrayLightMode,
-                                                style = MaterialTheme.typography.titleMedium
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        devolucoes.isEmpty() && temFiltrosAtivos -> {
-                            // Estado vazio com filtros ativos - com campo de pesquisa no scroll
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                                contentPadding = PaddingValues(bottom = 16.dp)
-                            ) {
-                                // Campo de pesquisa
-                                item {
-                                    Column(
-                                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        OutlinedTextField(
-                                            value = idPacoteFiltro,
-                                            onValueChange = { idPacoteFiltro = it },
-                                            label = { Text("Buscar por ID do Pacote", color = TextGrayLightMode) },
-                                            placeholder = { Text("Digite o ID...", color = TextGrayLightMode.copy(alpha = 0.5f)) },
-                                            leadingIcon = {
-                                                Icon(
-                                                    Icons.Default.Search,
-                                                    contentDescription = "Buscar",
-                                                    tint = MeliBlue
-                                                )
-                                            },
-                                            trailingIcon = {
-                                                if (idPacoteFiltro.isNotBlank()) {
-                                                    IconButton(onClick = { idPacoteFiltro = "" }) {
-                                                        Icon(
-                                                            Icons.Default.Clear,
-                                                            contentDescription = "Limpar busca",
-                                                            tint = TextGrayLightMode
-                                                        )
-                                                    }
-                                                }
-                                            },
-                                            singleLine = true,
-                                            colors = OutlinedTextFieldDefaults.colors(
-                                                focusedTextColor = TextBlack,
-                                                unfocusedTextColor = TextBlack,
-                                                focusedBorderColor = MeliBlue,
-                                                unfocusedBorderColor = CardBorderLight,
-                                                focusedLabelColor = MeliBlue,
-                                                unfocusedLabelColor = TextGrayLightMode
-                                            ),
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-                                        
-                                        // Contador de resultados
-                                        Text(
-                                            "Nenhuma devolução encontrada com os filtros aplicados",
-                                            color = TextGrayLightMode,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            modifier = Modifier.padding(horizontal = 4.dp)
-                                        )
-                                    }
-                                }
-                                
-                                // Estado vazio
-                                item {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 64.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.spacedBy(16.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.Default.SearchOff,
-                                                contentDescription = "Nenhum resultado",
-                                                modifier = Modifier.size(64.dp),
-                                                tint = TextGrayLightMode
-                                            )
-                                            Text(
-                                                "Nenhuma devolução encontrada",
-                                                color = TextGrayLightMode,
-                                                style = MaterialTheme.typography.titleMedium
-                                            )
-                                            Text(
-                                                "Tente ajustar os filtros",
-                                                color = TextGrayLightMode,
-                                                style = MaterialTheme.typography.bodyMedium
-                                            )
-                                        }
-                                    }
-                                }
-                            }
+                        devolucoes.isEmpty() -> item {
+                            EstadoVazioDevolucoes(comFiltro = temFiltrosAtivos)
                         }
                         else -> {
-                            // Lista de devoluções com campo de pesquisa no scroll
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                                contentPadding = PaddingValues(bottom = 16.dp)
-                            ) {
-                                // Campo de pesquisa
-                                item {
-                                    Column(
-                                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        OutlinedTextField(
-                                            value = idPacoteFiltro,
-                                            onValueChange = { idPacoteFiltro = it },
-                                            label = { Text("Buscar por ID do Pacote", color = TextGrayLightMode) },
-                                            placeholder = { Text("Digite o ID...", color = TextGrayLightMode.copy(alpha = 0.5f)) },
-                                            leadingIcon = {
-                                                Icon(
-                                                    Icons.Default.Search,
-                                                    contentDescription = "Buscar",
-                                                    tint = MeliBlue
-                                                )
-                                            },
-                                            trailingIcon = {
-                                                if (idPacoteFiltro.isNotBlank()) {
-                                                    IconButton(onClick = { idPacoteFiltro = "" }) {
-                                                        Icon(
-                                                            Icons.Default.Clear,
-                                                            contentDescription = "Limpar busca",
-                                                            tint = TextGrayLightMode
-                                                        )
-                                                    }
-                                                }
-                                            },
-                                            singleLine = true,
-                                            colors = OutlinedTextFieldDefaults.colors(
-                                                focusedTextColor = TextBlack,
-                                                unfocusedTextColor = TextBlack,
-                                                focusedBorderColor = MeliBlue,
-                                                unfocusedBorderColor = CardBorderLight,
-                                                focusedLabelColor = MeliBlue,
-                                                unfocusedLabelColor = TextGrayLightMode
-                                            ),
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-                                        
-                                        // Contador de resultados
-                                        if (devolucoes.isNotEmpty() || temFiltrosAtivos) {
-                                            Text(
-                                                if (devolucoes.isEmpty() && temFiltrosAtivos) {
-                                                    "Nenhuma devolução encontrada com os filtros aplicados"
-                                                } else {
-                                                    "${devolucoes.size} devolução(ões) encontrada(s)"
-                                                },
-                                                color = if (devolucoes.isEmpty() && temFiltrosAtivos) TextGrayLightMode else TextBlack,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                modifier = Modifier.padding(horizontal = 4.dp)
-                                            )
-                                        }
+                            item {
+                                val totalPacotes = devolucoes.sumOf { it.quantidade }
+                                Text(
+                                    "${devolucoes.size} ${if (devolucoes.size == 1) "devolução" else "devoluções"} · " +
+                                        "$totalPacotes ${if (totalPacotes == 1) "pacote" else "pacotes"}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextGrayLightMode,
+                                    modifier = Modifier.padding(start = 4.dp)
+                                )
+                            }
+                            items(devolucoes, key = { it.id }) { devolucao ->
+                                // Miniaturas carregadas FORA da composição (IO): decodificar
+                                // foto em resolução cheia na thread principal travava o scroll.
+                                var todasFotos by remember(devolucao.id, refreshFotos) {
+                                    mutableStateOf<List<Pair<Int, Bitmap>>>(emptyList())
+                                }
+                                LaunchedEffect(devolucao.id, refreshFotos) {
+                                    todasFotos = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        imageManager.getAllFotosMiniaturas(devolucao.id)
                                     }
                                 }
-                                
-                                items(devolucoes, key = { it.id }) { devolucao ->
-                                    // Miniaturas carregadas FORA da composição (IO): decodificar
-                                    // foto em resolução cheia na thread principal travava o scroll.
-                                    var todasFotos by remember(devolucao.id, refreshFotos) {
-                                        mutableStateOf<List<Pair<Int, Bitmap>>>(emptyList())
-                                    }
-                                    LaunchedEffect(devolucao.id, refreshFotos) {
-                                        todasFotos = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                            imageManager.getAllFotosMiniaturas(devolucao.id)
-                                        }
-                                    }
-                                    
-                                    AppCard {
-                                        Column(
+
+                                AppCard(modifier = Modifier.fillMaxWidth()) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        // Cabeçalho: toca para ver os detalhes
+                                        Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(16.dp),
-                                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable { onNavigateToDetalhes(devolucao.id) },
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            // Linha superior: ID, data/hora e botão excluir
-                                            Row(
+                                            Box(
                                                 modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clickable {
-                                                        onNavigateToDetalhes(devolucao.id)
-                                                    },
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
+                                                    .size(44.dp)
+                                                    .clip(CircleShape)
+                                                    .background(MeliYellow),
+                                                contentAlignment = Alignment.Center
                                             ) {
-                                                Row(
-                                                    modifier = Modifier.weight(1f),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                                ) {
-                                                    // Ícone indicativo
-                                                    Icon(
-                                                        Icons.Default.Inventory2,
-                                                        contentDescription = null,
-                                                        tint = MeliBlue,
-                                                        modifier = Modifier.size(32.dp)
-                                                    )
-                                                    Column {
-                                                        Text(
-                                                            "${devolucao.quantidade} ${if (devolucao.quantidade == 1) "pacote" else "pacotes"}",
-                                                            color = TextBlack,
-                                                            style = MaterialTheme.typography.titleMedium,
-                                                            fontWeight = FontWeight.Bold
-                                                        )
-                                                        Spacer(modifier = Modifier.height(4.dp))
-                                                        Text(
-                                                            "${devolucao.data} - ${devolucao.hora}",
-                                                            color = TextGrayLightMode,
-                                                            style = MaterialTheme.typography.bodyMedium
-                                                        )
-                                                    }
-                                                }
-                                                
-                                                IconButton(
-                                                    onClick = { showConfirmDelete = devolucao.id }
-                                                ) {
-                                                    Icon(
-                                                        Icons.Default.Delete,
-                                                        contentDescription = "Excluir devolução",
-                                                        tint = Color(0xFFEF4444)
-                                                    )
-                                                }
+                                                Icon(Icons.Default.Inventory2, contentDescription = null, tint = TextBlack, modifier = Modifier.size(22.dp))
                                             }
-                                            
-                                            // Linha de botões: Câmera e Compartilhar
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                // Botão de adicionar foto
-                                                Button(
-                                                    onClick = {
-                                                        devolucaoSelecionadaParaFoto = devolucao.id
-                                                    },
-                                                    modifier = Modifier.weight(1f),
-                                                    colors = ButtonDefaults.buttonColors(
-                                                        containerColor = MeliBlue,
-                                                        contentColor = Color.Black
-                                                    )
-                                                ) {
-                                                    Icon(
-                                                        Icons.Default.CameraAlt,
-                                                        contentDescription = "Adicionar fotos",
-                                                        modifier = Modifier.size(24.dp),
-                                                        tint = Color.White
-                                                    )
-                                                }
-                                                
-                                                // Botão de compartilhar com dropdown
-                                                Box(modifier = Modifier.weight(1f)) {
-                                                    Button(
-                                                        onClick = { 
-                                                            showShareDropdown = if (showShareDropdown == devolucao.id) null else devolucao.id
-                                                        },
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                        colors = ButtonDefaults.buttonColors(
-                                                            containerColor = Color(0xFF25D366), // Cor do WhatsApp
-                                                            contentColor = Color.Black
-                                                        )
-                                                    ) {
-                                                        Icon(
-                                                            Icons.Default.Share,
-                                                            contentDescription = "Compartilhar",
-                                                            modifier = Modifier.size(24.dp),
-                                                            tint = Color.Black
-                                                        )
-                                                    }
-                                                    
-                                                    DropdownMenu(
-                                                        expanded = showShareDropdown == devolucao.id,
-                                                        onDismissRequest = { showShareDropdown = null }
-                                                    ) {
-                                                        DropdownMenuItem(
-                                                            text = { Text("Fotos") },
-                                                            onClick = {
-                                                                showShareDropdown = null
-                                                                compartilharFotos(devolucao)
-                                                            },
-                                                            leadingIcon = {
-                                                                Icon(
-                                                                    Icons.Default.CameraAlt,
-                                                                    contentDescription = null
-                                                                )
-                                                            }
-                                                        )
-                                                        DropdownMenuItem(
-                                                            text = { Text("Legenda") },
-                                                            onClick = {
-                                                                showShareDropdown = null
-                                                                compartilharLegenda(devolucao)
-                                                            },
-                                                            leadingIcon = {
-                                                                Icon(
-                                                                    Icons.Default.Description,
-                                                                    contentDescription = null
-                                                                )
-                                                            }
-                                                        )
-                                                    }
-                                                }
+                                            Spacer(Modifier.width(12.dp))
+                                            Column(Modifier.weight(1f)) {
+                                                Text(
+                                                    "${devolucao.quantidade} ${if (devolucao.quantidade == 1) "pacote devolvido" else "pacotes devolvidos"}",
+                                                    color = TextBlack,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                                Text(
+                                                    "${devolucao.data} às ${devolucao.hora}",
+                                                    color = TextGrayLightMode,
+                                                    style = MaterialTheme.typography.bodySmall
+                                                )
                                             }
-                                            
-                                            // Exibir todas as fotos se existirem
-                                            if (todasFotos.isNotEmpty()) {
-                                                LazyRow(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                                ) {
-                                                    items(todasFotos.size, key = { i -> todasFotos[i].first }) { index ->
-                                                        val (fotoIndex, bitmap) = todasFotos[index]
+                                            IconButton(onClick = { showConfirmDelete = devolucao.id }) {
+                                                Icon(Icons.Default.DeleteOutline, contentDescription = "Excluir devolução", tint = TextGrayLightMode)
+                                            }
+                                        }
+
+                                        // Fotos (se houver)
+                                        if (todasFotos.isNotEmpty()) {
+                                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                items(todasFotos.size, key = { i -> todasFotos[i].first }) { index ->
+                                                    val (fotoIndex, bitmap) = todasFotos[index]
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(88.dp)
+                                                            .clip(RoundedCornerShape(8.dp))
+                                                            .background(LightSurfaceVariant)
+                                                    ) {
+                                                        Image(
+                                                            bitmap = bitmap.asImageBitmap(),
+                                                            contentDescription = "Foto ${fotoIndex + 1}",
+                                                            modifier = Modifier.fillMaxSize(),
+                                                            contentScale = ContentScale.Crop
+                                                        )
                                                         Box(
                                                             modifier = Modifier
-                                                                .width(120.dp)
-                                                                .height(120.dp)
-                                                                .background(
-                                                                    LightSurfaceVariant,
-                                                                    shape = RoundedCornerShape(8.dp)
-                                                                )
-                                                        ) {
-                                                            Image(
-                                                                bitmap = bitmap.asImageBitmap(),
-                                                                contentDescription = "Foto ${fotoIndex + 1}",
-                                                                modifier = Modifier.fillMaxSize(),
-                                                                contentScale = ContentScale.Crop
-                                                            )
-                                                            // Botão de remover foto
-                                                            IconButton(
-                                                                onClick = {
+                                                                .align(Alignment.TopEnd)
+                                                                .padding(4.dp)
+                                                                .size(24.dp)
+                                                                .clip(CircleShape)
+                                                                .background(Color.Black.copy(alpha = 0.55f))
+                                                                .clickable {
                                                                     coroutineScope.launch {
                                                                         imageManager.removeFoto(devolucao.id, fotoIndex)
                                                                         imageManager.limparCacheMiniaturas()
@@ -979,17 +594,70 @@ fun DriverDevolucaoHistoricoScreen(
                                                                         snackbarHostState.showSnackbar("Foto removida")
                                                                     }
                                                                 },
-                                                                modifier = Modifier.align(Alignment.TopEnd)
-                                                            ) {
-                                                                Icon(
-                                                                    Icons.Default.Cancel,
-                                                                    contentDescription = "Remover foto",
-                                                                    tint = Color.Red,
-                                                                    modifier = Modifier.size(20.dp)
-                                                                )
-                                                            }
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            Icon(Icons.Default.Close, contentDescription = "Remover foto", tint = Color.White, modifier = Modifier.size(14.dp))
                                                         }
                                                     }
+                                                }
+                                            }
+                                        }
+
+                                        HorizontalDivider(color = CardBorderLight)
+
+                                        // Ações com texto: dá para entender sem adivinhar o ícone
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = { devolucaoSelecionadaParaFoto = devolucao.id },
+                                                modifier = Modifier.weight(1f).height(44.dp),
+                                                shape = RoundedCornerShape(8.dp),
+                                                border = androidx.compose.foundation.BorderStroke(1.dp, MeliBlue),
+                                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MeliBlue),
+                                                contentPadding = PaddingValues(horizontal = 8.dp)
+                                            ) {
+                                                Icon(Icons.Default.AddAPhoto, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Foto", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                            }
+
+                                            Box(modifier = Modifier.weight(1f)) {
+                                                Button(
+                                                    onClick = {
+                                                        showShareDropdown = if (showShareDropdown == devolucao.id) null else devolucao.id
+                                                    },
+                                                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    colors = ButtonDefaults.buttonColors(containerColor = VerdeWhatsApp, contentColor = Color.White),
+                                                    contentPadding = PaddingValues(horizontal = 8.dp)
+                                                ) {
+                                                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text("WhatsApp", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                                }
+                                                DropdownMenu(
+                                                    expanded = showShareDropdown == devolucao.id,
+                                                    onDismissRequest = { showShareDropdown = null },
+                                                    modifier = Modifier.background(Color.White)
+                                                ) {
+                                                    DropdownMenuItem(
+                                                        text = { Text("Enviar as fotos") },
+                                                        onClick = {
+                                                            showShareDropdown = null
+                                                            compartilharFotos(devolucao)
+                                                        },
+                                                        leadingIcon = { Icon(Icons.Default.PhotoLibrary, contentDescription = null) }
+                                                    )
+                                                    DropdownMenuItem(
+                                                        text = { Text("Enviar a lista de pacotes") },
+                                                        onClick = {
+                                                            showShareDropdown = null
+                                                            compartilharLegenda(devolucao)
+                                                        },
+                                                        leadingIcon = { Icon(Icons.Default.Description, contentDescription = null) }
+                                                    )
                                                 }
                                             }
                                         }
@@ -999,19 +667,20 @@ fun DriverDevolucaoHistoricoScreen(
                         }
                     }
                 }
-                
+
                 // SnackbarHost para mensagens
                 SnackbarHost(
                     hostState = snackbarHostState,
                     modifier = Modifier.align(Alignment.BottomCenter)
                 ) { snackbarData ->
-                val messageText = snackbarData.visuals.message
-                val isError = error != null || messageText.contains("erro", ignoreCase = true)
-                Snackbar(
-                    snackbarData = snackbarData,
-                    containerColor = if (isError) Color(0xFFEF4444) else MeliBlue,
-                    contentColor = TextWhite
-                )
+                    val messageText = snackbarData.visuals.message
+                    val isError = error != null || messageText.contains("erro", ignoreCase = true)
+                    Snackbar(
+                        snackbarData = snackbarData,
+                        containerColor = if (isError) StatusError else TextBlack,
+                        contentColor = TextWhite
+                    )
+                }
             }
         }
         
@@ -1021,14 +690,14 @@ fun DriverDevolucaoHistoricoScreen(
                 onDismissRequest = { devolucaoSelecionadaParaFoto = null },
                 containerColor = Color.White,
                 title = {
-                    Text("Escolher Foto", color = TextBlack, fontWeight = FontWeight.Bold)
+                    Text("Adicionar foto", color = TextBlack, fontWeight = FontWeight.Bold)
                 },
                 text = {
                     Column(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            "Como deseja adicionar a foto?",
+                            "Tire uma foto agora ou escolha uma da galeria.",
                             color = TextBlack
                         )
                     }
@@ -1098,19 +767,19 @@ fun DriverDevolucaoHistoricoScreen(
                 onDismissRequest = { showConfirmDelete = null },
                 containerColor = Color.White,
                 title = {
-                    Text("Excluir Devolução", color = TextBlack, fontWeight = FontWeight.Bold)
+                    Text("Excluir devolução?", color = TextBlack, fontWeight = FontWeight.Bold)
                 },
                 text = {
                     Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                         Text(
-                            "Deseja realmente excluir esta devolução?",
+                            "Ela sai do seu histórico e não dá para desfazer.",
                             color = TextBlack
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         devolucao?.let {
                             Text("${it.quantidade} ${if (it.quantidade == 1) "pacote" else "pacotes"}", color = TextGrayLightMode)
-                            Text("IDs: ${it.idsPacotes.joinToString(", ")}", color = TextGrayLightMode)
-                            Text("Data/Hora: ${it.data} - ${it.hora}", color = TextGrayLightMode)
+                            Text("Pacotes: ${it.idsPacotes.joinToString(", ")}", color = TextGrayLightMode)
+                            Text("${it.data} às ${it.hora}", color = TextGrayLightMode)
                         }
                     }
                 },
@@ -1135,5 +804,59 @@ fun DriverDevolucaoHistoricoScreen(
                 }
             )
         }
+    }
+}
+
+/** Filtro em pílula, como os filtros de lista do app do Mercado Livre. */
+@Composable
+private fun FiltroPilula(rotulo: String, selecionado: Boolean, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(50),
+        color = if (selecionado) MeliBlue.copy(alpha = 0.12f) else Color.White,
+        border = androidx.compose.foundation.BorderStroke(1.dp, if (selecionado) MeliBlue else CardBorderLight)
+    ) {
+        Text(
+            rotulo,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selecionado) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selecionado) MeliBlue else TextBlack
+        )
+    }
+}
+
+@Composable
+private fun EstadoVazioDevolucoes(comFiltro: Boolean) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 56.dp, horizontal = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            modifier = Modifier.size(72.dp).clip(CircleShape).background(Color.White),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                if (comFiltro) Icons.Default.SearchOff else Icons.Default.Inventory2,
+                contentDescription = null,
+                tint = TextGrayLightMode,
+                modifier = Modifier.size(36.dp)
+            )
+        }
+        Text(
+            if (comFiltro) "Nada encontrado" else "Você ainda não devolveu pacotes",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = TextBlack,
+            textAlign = TextAlign.Center
+        )
+        Text(
+            if (comFiltro) "Confira o código ou escolha outro período."
+            else "Quando você registrar uma devolução, ela aparece aqui.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = TextGrayLightMode,
+            textAlign = TextAlign.Center
+        )
     }
 }

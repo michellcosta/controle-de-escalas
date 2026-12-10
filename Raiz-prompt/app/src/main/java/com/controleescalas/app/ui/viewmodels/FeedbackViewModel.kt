@@ -3,6 +3,7 @@ package com.controleescalas.app.ui.viewmodels
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.controleescalas.app.data.models.Feedback
+import com.controleescalas.app.data.models.FeedbackStatus
 import com.controleescalas.app.data.repositories.FeedbackRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -118,9 +119,9 @@ class FeedbackViewModel : ViewModel() {
             try {
                 val sucesso = repository.curtirFeedback(feedbackId, superAdminId)
                 if (sucesso) {
-                    _message.value = "Feedback curtido!"
-                    // Recarregar lista
-                    carregarTodosFeedbacks()
+                    _feedbacks.value = _feedbacks.value.map {
+                        if (it.id == feedbackId) it.copy(status = FeedbackStatus.CURTIDO, curtidoEm = System.currentTimeMillis()) else it
+                    }
                 } else {
                     _error.value = "Erro ao curtir feedback"
                 }
@@ -136,7 +137,12 @@ class FeedbackViewModel : ViewModel() {
     fun marcarComoLido(feedbackId: String) {
         viewModelScope.launch {
             try {
-                repository.marcarComoLido(feedbackId)
+                if (repository.marcarComoLido(feedbackId)) {
+                    // Atualiza a lista na hora, sem reler tudo do banco
+                    _feedbacks.value = _feedbacks.value.map {
+                        if (it.id == feedbackId && it.status == FeedbackStatus.NOVO) it.copy(status = FeedbackStatus.LIDO) else it
+                    }
+                }
             } catch (e: Exception) {
                 // Silencioso, não precisa mostrar erro
             }

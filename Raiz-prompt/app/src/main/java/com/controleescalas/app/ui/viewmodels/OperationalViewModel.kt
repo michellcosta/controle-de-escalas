@@ -51,6 +51,26 @@ data class BulkScaleAction(
 )
 
 /**
+ * Status a atualizar DEPOIS do lock (o await pendendo com a rede ruim não
+ * pode prender o escalaMutex — era a causa do turno travar em silêncio).
+ */
+private data class StatusMotoristaPendente(
+    val motoristaId: String,
+    val vaga: String?,
+    val rota: String?,
+    val mensagem: String
+)
+
+/**
+ * Resultado da mutação da escala sob o lock: a escala para gravar fora do
+ * lock + status de motoristas para atualizar fora do lock.
+ */
+private data class MutacaoEscala(
+    val escala: Escala?,
+    val statusPendentes: List<StatusMotoristaPendente> = emptyList()
+)
+
+/**
  * ViewModel para Dashboard Operacional
  * Gerencia operação em tempo real das ondas
  */
@@ -458,7 +478,8 @@ class OperationalViewModel(application: Application) : AndroidViewModel(applicat
                             baseId = currentBaseId,
                             motoristaId = motorista.motoristaId,
                             motoristaNome = motorista.nome,
-                            data = dataAtual
+                            data = dataAtual,
+                            turno = _turnoAtual.value
                         )
                         Log.d("OperationalViewModel", "✅ Dia trabalhado incrementado na quinzena para ${motorista.nome}")
                     } catch (e: Exception) {
@@ -1144,96 +1165,119 @@ class OperationalViewModel(application: Application) : AndroidViewModel(applicat
     fun addMotoristaToOndaWithDetails(ondaIndex: Int, motoristaId: String, nome: String, vaga: String, rota: String, sacas: Int? = null) {
         viewModelScope.launch {
             try {
-                escalaMutex.withLock {
-                    val turno = _turnoAtual.value
-                    val currentEscala = (_escalasPorTurno.value[turno] ?: null) ?: return@withLock
-
-                    // Se já está escalado em alguma onda, apenas atualizar vaga/rota/sacas (não duplicar)
-                    for ((idx, o) in currentEscala.ondas.withIndex()) {
-                        val existing = o.itens.find { it.motoristaId == motoristaId }
-                        if (existing != null) {
-                            // Chamamos a função de atualização interna (que deve estar fora do lock ou ser suspensa)
-                            // Para simplificar, vamos atualizar diretamente aqui já que estamos com o lock
-                            val item = existing
-                            val vagaNormalized = vaga.trim().takeIf { it.isNotBlank() }?.let { if (it.length == 1) "0$it" else it } ?: item.vaga
-                            val rotaNormalized = rota.trim().takeIf { it.isNotBlank() }?.uppercase() ?: item.rota
-                            val sacasNormalized = sacas ?: item.sacas
-                            
-                            val asOndas = currentEscala.ondas.toMutableList()
-                            val itensOnda = asOndas[idx].itens.toMutableList()
-                            val itemIdx = itensOnda.indexOf(existing)
-                            if (itemIdx >= 0) {
-                                itensOnda[itemIdx] = item.copy(vaga = vagaNormalized, rota = rotaNormalized, sacas = sacasNormalized)
-                                asOndas[idx] = asOndas[idx].copy(itens = itensOnda.sortedBy { it.vaga.toIntOrNull() ?: Int.MAX_VALUE })
-                                val updateEscala = currentEscala.copy(ondas = asOndas, data = BrasilDate.hoje())
-                                
-                                setEscalaDoTurno(turno, updateEscala)
-                                updateOndasForCurrentTurno()
-                                escalaRepository.saveEscala(currentBaseId, updateEscala)
-                                
-                                try {
-                                    motoristaRepository.updateStatusMotorista(
-                                        motoristaId = motoristaId,
-                                        baseId = currentBaseId,
-                                        estado = "A_CAMINHO",
-                                        vagaAtual = vagaNormalized,
-                                        rotaAtual = rotaNormalized,
-                                        mensagem = "Dados atualizados!"
-                                    )
-                                } catch (_: Exception) {}
-                            }
-                            
-                            _message.value = "Dados do motorista atualizados"
-                            return@withLock
-                        }
-                    }
-
-                    val ondas = currentEscala.ondas.toMutableList()
-                    while (ondaIndex >= ondas.size) {
-                        val num = ondas.size + 1
-                        ondas.add(Onda(nome = "${num}ª ONDA", horario = "", itens = emptyList()))
-                    }
-
-                    val onda = ondas[ondaIndex]
-                    val novoItem = OndaItem(
-                        motoristaId = motoristaId,
-                        nome = nome,
-                        horario = onda.horario,
-                        vaga = vaga.trim().let { if (it.length == 1) "0$it" else it },
-                        rota = rota.trim().uppercase(),
-                        sacas = sacas,
-                        modalidade = "FROTA"
-                    )
-                    val itensAtualizados = (onda.itens + novoItem).sortedBy { 
-                        it.vaga.toIntOrNull() ?: Int.MAX_VALUE 
-                    }
-                    ondas[ondaIndex] = onda.copy(itens = itensAtualizados)
-                    val hoje = BrasilDate.hoje()
-                    val updatedEscala = currentEscala.copy(ondas = ondas, data = hoje)
-
-                    setEscalaDoTurno(turno, updatedEscala)
-                    updateOndasForCurrentTurno()
-                    escalaRepository.saveEscala(currentBaseId, updatedEscala)
-
+                // Mutação sob o lock, que DEVOLVE o que precisa ser gravado;
+                // gravação/status ficam FORA do lock — awaits pendendo (rede
+                // ruim) não podem prender o escalaMutex e travar o turno.
+                // lock/unlock explícitos + helper: o inliner do K1.9.22 falha
+                // ao inline this withLock com retorno de valor dentro
+                escalaMutex.lock()
+                val mutacao = try {
+                    mutacaoAddMotoristaPorId(ondaIndex, motoristaId, nome, vaga, rota, sacas)
+                } finally {
+                    escalaMutex.unlock()
+                }
+                mutacao.escala?.let { escalaRepository.saveEscala(currentBaseId, it) }
+                mutacao.statusPendentes.forEach { status ->
                     try {
                         motoristaRepository.updateStatusMotorista(
-                            motoristaId = motoristaId,
+                            motoristaId = status.motoristaId,
                             baseId = currentBaseId,
                             estado = "A_CAMINHO",
-                            mensagem = "Você está escalado!",
-                            vagaAtual = novoItem.vaga.takeIf { it.isNotBlank() },
-                            rotaAtual = novoItem.rota.takeIf { it.isNotBlank() },
+                            mensagem = status.mensagem,
+                            vagaAtual = status.vaga,
+                            rotaAtual = status.rota,
                             inicioCarregamento = null,
                             fimCarregamento = null
                         )
                     } catch (_: Exception) {}
-                    _message.value = "Motorista adicionado"
                 }
             } catch (e: Exception) {
                 Log.e("OperationalViewModel", "Erro ao adicionar por foto: ${e.message}", e)
                 _error.value = "Erro: ${e.message}"
             }
         }
+    }
+
+    /**
+     * Lógica de [addMotoristaToOndaWithDetails] sob o lock: se o motorista já
+     * está em alguma onda do turno, atualiza vaga/rota/sacas; senão, adiciona.
+     * Gravação/status ficam a cargo do chamador (fora do lock).
+     */
+    private fun mutacaoAddMotoristaPorId(
+        ondaIndex: Int,
+        motoristaId: String,
+        nome: String,
+        vaga: String,
+        rota: String,
+        sacas: Int?
+    ): MutacaoEscala {
+        val turno = _turnoAtual.value
+        val currentEscala = (_escalasPorTurno.value[turno] ?: null) ?: return MutacaoEscala(null)
+
+        // Já está escalado em alguma onda: atualizar vaga/rota/sacas (não duplicar)
+        val idx = currentEscala.ondas.indexOfFirst { o -> o.itens.any { it.motoristaId == motoristaId } }
+        if (idx >= 0) {
+            val ondaExistente = currentEscala.ondas[idx]
+            val item = ondaExistente.itens.first { it.motoristaId == motoristaId }
+            val vagaNormalized = vaga.trim().takeIf { it.isNotBlank() }?.let { if (it.length == 1) "0$it" else it } ?: item.vaga
+            val rotaNormalized = rota.trim().takeIf { it.isNotBlank() }?.uppercase() ?: item.rota
+            val sacasNormalized = sacas ?: item.sacas
+
+            val itensOnda = ondaExistente.itens.toMutableList()
+            val itemIdx = itensOnda.indexOf(item)
+            if (itemIdx >= 0) {
+                itensOnda[itemIdx] = item.copy(vaga = vagaNormalized, rota = rotaNormalized, sacas = sacasNormalized)
+                val asOndas = currentEscala.ondas.toMutableList()
+                asOndas[idx] = ondaExistente.copy(itens = itensOnda.sortedBy { it.vaga.toIntOrNull() ?: Int.MAX_VALUE })
+                val updateEscala = currentEscala.copy(ondas = asOndas, data = BrasilDate.hoje())
+
+                setEscalaDoTurno(turno, updateEscala)
+                updateOndasForCurrentTurno()
+                _message.value = "Dados do motorista atualizados"
+                return MutacaoEscala(
+                    updateEscala,
+                    listOf(StatusMotoristaPendente(
+                        motoristaId, vagaNormalized.takeIf { it.isNotBlank() },
+                        rotaNormalized.takeIf { it.isNotBlank() }, "Dados atualizados!"
+                    ))
+                )
+            }
+            _message.value = "Dados do motorista atualizados"
+            return MutacaoEscala(null)
+        }
+
+        val ondas = currentEscala.ondas.toMutableList()
+        while (ondaIndex >= ondas.size) {
+            val num = ondas.size + 1
+            ondas.add(Onda(nome = "${num}ª ONDA", horario = "", itens = emptyList()))
+        }
+
+        val onda = ondas[ondaIndex]
+        val novoItem = OndaItem(
+            motoristaId = motoristaId,
+            nome = nome,
+            horario = onda.horario,
+            vaga = vaga.trim().let { if (it.length == 1) "0$it" else it },
+            rota = rota.trim().uppercase(),
+            sacas = sacas,
+            modalidade = "FROTA"
+        )
+        val itensAtualizados = (onda.itens + novoItem).sortedBy {
+            it.vaga.toIntOrNull() ?: Int.MAX_VALUE
+        }
+        ondas[ondaIndex] = onda.copy(itens = itensAtualizados)
+        val updatedEscala = currentEscala.copy(ondas = ondas, data = BrasilDate.hoje())
+
+        setEscalaDoTurno(turno, updatedEscala)
+        updateOndasForCurrentTurno()
+        _message.value = "Motorista adicionado"
+        return MutacaoEscala(
+            updatedEscala,
+            listOf(StatusMotoristaPendente(
+                motoristaId, novoItem.vaga.takeIf { it.isNotBlank() },
+                novoItem.rota.takeIf { it.isNotBlank() }, "Você está escalado!"
+            ))
+        )
     }
 
     /**
@@ -1246,52 +1290,34 @@ class OperationalViewModel(application: Application) : AndroidViewModel(applicat
     fun preencherSlot(ondaIndex: Int, slot: OndaItem, motorista: com.controleescalas.app.data.models.AdminMotoristaCardData) {
         viewModelScope.launch {
             try {
-                escalaMutex.withLock {
-                    val turno = _turnoAtual.value
-                    val currentEscala = (_escalasPorTurno.value[turno] ?: null) ?: return@withLock
-                    val ondas = currentEscala.ondas.toMutableList()
-                    if (ondaIndex !in ondas.indices) return@withLock
-
-                    val onda = ondas[ondaIndex]
-                    val idxSlot = onda.itens.indexOfFirst { it.motoristaId == slot.motoristaId }
-                    if (idxSlot < 0) return@withLock
-
-                    // Regra de ouro: motorista só em UMA onda do turno.
-                    // Onde ele já estiver, sai de lá — se era um slot da tabela
-                    // (tem rota/vaga), o slot volta a ficar LIVRE.
-                    for (i in ondas.indices) {
-                        if (i == ondaIndex) continue
-                        val existente = ondas[i].itens.firstOrNull { it.motoristaId == motorista.id } ?: continue
-                        ondas[i] = if (existente.rota.isNotBlank()) {
-                            ondas[i].copy(
-                                itens = ondas[i].itens.map {
-                                    if (it.motoristaId == motorista.id) {
-                                        it.copy(motoristaId = "slot_" + java.util.UUID.randomUUID().toString(), nome = "")
-                                    } else it
-                                }
-                            )
-                        } else {
-                            ondas[i].copy(itens = ondas[i].itens.filter { it.motoristaId != motorista.id })
-                        }
+                // Mutação sob o lock; gravação fora (await pendendo não pode
+                // prender o mutex). lock/unlock explícitos + helper: o inliner
+                // do K1.9.22 falha ao inline this withLock com retorno de valor
+                escalaMutex.lock()
+                val escalaAtualizada = try {
+                    mutacaoPreencherSlot(ondaIndex, slot, motorista)
+                } finally {
+                    escalaMutex.unlock()
+                }
+                escalaAtualizada?.let { escalaRepository.saveEscala(currentBaseId, it) }
+                // Motorista entra na rota começando A CAMINHO — sem herdar
+                // CONCLUÍDO/CARREGANDO de um dia anterior (o preencherSlot era
+                // o único caminho que não zerava o status)
+                viewModelScope.launch {
+                    try {
+                        motoristaRepository.updateStatusMotorista(
+                            motoristaId = motorista.id,
+                            baseId = currentBaseId,
+                            estado = "A_CAMINHO",
+                            mensagem = "Você foi escalado. Siga para o galpão e aguarde a chamada.",
+                            vagaAtual = slot.vaga.takeIf { it.isNotBlank() },
+                            rotaAtual = slot.rota.takeIf { it.isNotBlank() },
+                            inicioCarregamento = null,
+                            fimCarregamento = null
+                        )
+                    } catch (e: Exception) {
+                        Log.e("OperationalViewModel", "Erro ao resetar status no preencherSlot: ${e.message}")
                     }
-
-                    val itemReal = OndaItem(
-                        motoristaId = motorista.id,
-                        nome = motorista.nome,
-                        rota = slot.rota,
-                        vaga = slot.vaga,
-                        horario = slot.horario,
-                        modalidade = motorista.modalidade,
-                        nota = slot.nota
-                    )
-                    ondas[ondaIndex] = onda.copy(
-                        itens = onda.itens.map { if (it.motoristaId == slot.motoristaId) itemReal else it }
-                    )
-
-                    val updatedEscala = currentEscala.copy(ondas = ondas, data = BrasilDate.hoje())
-                    setEscalaDoTurno(turno, updatedEscala)
-                    updateOndasForCurrentTurno()
-                    escalaRepository.saveEscala(currentBaseId, updatedEscala)
                 }
                 _message.value = "${motorista.nome} pegou a rota ${slot.rota}"
             } catch (e: Exception) {
@@ -1299,6 +1325,60 @@ class OperationalViewModel(application: Application) : AndroidViewModel(applicat
                 _error.value = "Erro ao preencher slot: ${e.message}"
             }
         }
+    }
+
+    /**
+     * Lógica de [preencherSlot] sob o lock. Regra de ouro: motorista só em UMA
+     * onda do turno — onde ele já estiver, sai de lá; se era um slot da tabela
+     * (tem rota/vaga), o slot volta a ficar LIVRE. Gravação fora do lock.
+     */
+    private fun mutacaoPreencherSlot(
+        ondaIndex: Int,
+        slot: OndaItem,
+        motorista: com.controleescalas.app.data.models.AdminMotoristaCardData
+    ): Escala? {
+        val turno = _turnoAtual.value
+        val currentEscala = (_escalasPorTurno.value[turno] ?: null) ?: return null
+        val ondas = currentEscala.ondas.toMutableList()
+        if (ondaIndex !in ondas.indices) return null
+
+        val onda = ondas[ondaIndex]
+        val idxSlot = onda.itens.indexOfFirst { it.motoristaId == slot.motoristaId }
+        if (idxSlot < 0) return null
+
+        for (i in ondas.indices) {
+            if (i == ondaIndex) continue
+            val existente = ondas[i].itens.firstOrNull { it.motoristaId == motorista.id } ?: continue
+            ondas[i] = if (existente.rota.isNotBlank()) {
+                ondas[i].copy(
+                    itens = ondas[i].itens.map {
+                        if (it.motoristaId == motorista.id) {
+                            it.copy(motoristaId = "slot_" + java.util.UUID.randomUUID().toString(), nome = "")
+                        } else it
+                    }
+                )
+            } else {
+                ondas[i].copy(itens = ondas[i].itens.filter { it.motoristaId != motorista.id })
+            }
+        }
+
+        val itemReal = OndaItem(
+            motoristaId = motorista.id,
+            nome = motorista.nome,
+            rota = slot.rota,
+            vaga = slot.vaga,
+            horario = slot.horario,
+            modalidade = motorista.modalidade,
+            nota = slot.nota
+        )
+        ondas[ondaIndex] = onda.copy(
+            itens = onda.itens.map { if (it.motoristaId == slot.motoristaId) itemReal else it }
+        )
+
+        val updatedEscala = currentEscala.copy(ondas = ondas, data = BrasilDate.hoje())
+        setEscalaDoTurno(turno, updatedEscala)
+        updateOndasForCurrentTurno()
+        return updatedEscala
     }
 
     /**
@@ -1310,44 +1390,16 @@ class OperationalViewModel(application: Application) : AndroidViewModel(applicat
         if (deOndaIndex == paraOndaIndex) return
         viewModelScope.launch {
             try {
-                escalaMutex.withLock {
-                    val turno = _turnoAtual.value
-                    val currentEscala = (_escalasPorTurno.value[turno] ?: null) ?: return@withLock
-                    val ondas = currentEscala.ondas.toMutableList()
-                    if (deOndaIndex !in ondas.indices || paraOndaIndex !in ondas.indices) return@withLock
-
-                    // 1. Remover da onda de origem (mantendo slots intactos)
-                    val ondaOrigem = ondas[deOndaIndex]
-                    val itemMovido = ondaOrigem.itens.firstOrNull { it.motoristaId == item.motoristaId }
-                        ?: return@withLock
-                    ondas[deOndaIndex] = ondaOrigem.copy(
-                        itens = ondaOrigem.itens.filter { it.motoristaId != item.motoristaId }
-                    )
-
-                    // 2. Garantir que a onda de destino existe (numeração real)
-                    while (paraOndaIndex >= ondas.size) {
-                        val numero = ondas.count { !it.nome.equals("PRÉ-ESCALA", true) } + 1
-                        ondas.add(Onda(nome = "${numero}ª ONDA", horario = "", itens = emptyList()))
-                    }
-
-                    // 3. Adicionar na onda de destino (horário herdado, ordem por vaga)
-                    val ondaDestino = ondas[paraOndaIndex]
-                    val itemAtualizado = itemMovido.copy(horario = ondaDestino.horario)
-                    val itensDestino = (ondaDestino.itens + itemAtualizado).sortedBy {
-                        it.vaga.toIntOrNull() ?: Int.MAX_VALUE
-                    }
-                    ondas[paraOndaIndex] = ondaDestino.copy(itens = itensDestino)
-
-                    // 4. PRÉ-ESCALA vazia sai da lista
-                    val ondasFinais = ondas.filterNot {
-                        it.nome.equals("PRÉ-ESCALA", true) && it.itens.isEmpty()
-                    }
-
-                    val updatedEscala = currentEscala.copy(ondas = ondasFinais, data = BrasilDate.hoje())
-                    setEscalaDoTurno(turno, updatedEscala)
-                    updateOndasForCurrentTurno()
-                    escalaRepository.saveEscala(currentBaseId, updatedEscala)
+                // Mutação sob o lock; gravação fora (await pendendo não pode
+                // prender o mutex). lock/unlock explícitos + helper: o inliner
+                // do K1.9.22 falha ao inline this withLock com retorno de valor
+                escalaMutex.lock()
+                val escalaAtualizada = try {
+                    mutacaoMoverMotorista(deOndaIndex, paraOndaIndex, item)
+                } finally {
+                    escalaMutex.unlock()
                 }
+                escalaAtualizada?.let { escalaRepository.saveEscala(currentBaseId, it) }
                 val quem = item.nome.ifBlank { "Rota ${item.rota}" }
                 _message.value = "$quem movido para a ${paraOndaIndex + 1}ª onda"
             } catch (e: Exception) {
@@ -1358,23 +1410,72 @@ class OperationalViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     /**
+     * Lógica de [moverMotoristaEntreOndas] sob o lock: remove da onda de
+     * origem, garante a onda de destino e reinsere (horário herdado, ordem
+     * por vaga). PRÉ-ESCALA vazia é podada. Gravação fora do lock.
+     */
+    private fun mutacaoMoverMotorista(deOndaIndex: Int, paraOndaIndex: Int, item: OndaItem): Escala? {
+        val turno = _turnoAtual.value
+        val currentEscala = (_escalasPorTurno.value[turno] ?: null) ?: return null
+        val ondas = currentEscala.ondas.toMutableList()
+        if (deOndaIndex !in ondas.indices || paraOndaIndex !in ondas.indices) return null
+
+        // 1. Remover da onda de origem (mantendo slots intactos)
+        val ondaOrigem = ondas[deOndaIndex]
+        val itemMovido = ondaOrigem.itens.firstOrNull { it.motoristaId == item.motoristaId } ?: return null
+        ondas[deOndaIndex] = ondaOrigem.copy(
+            itens = ondaOrigem.itens.filter { it.motoristaId != item.motoristaId }
+        )
+
+        // 2. Garantir que a onda de destino existe (numeração real)
+        while (paraOndaIndex >= ondas.size) {
+            val numero = ondas.count { !it.nome.equals("PRÉ-ESCALA", true) } + 1
+            ondas.add(Onda(nome = "${numero}ª ONDA", horario = "", itens = emptyList()))
+        }
+
+        // 3. Adicionar na onda de destino (horário herdado, ordem por vaga)
+        val ondaDestino = ondas[paraOndaIndex]
+        val itemAtualizado = itemMovido.copy(horario = ondaDestino.horario)
+        val itensDestino = (ondaDestino.itens + itemAtualizado).sortedBy {
+            it.vaga.toIntOrNull() ?: Int.MAX_VALUE
+        }
+        ondas[paraOndaIndex] = ondaDestino.copy(itens = itensDestino)
+
+        // 4. PRÉ-ESCALA vazia sai da lista
+        val ondasFinais = ondas.filterNot {
+            it.nome.equals("PRÉ-ESCALA", true) && it.itens.isEmpty()
+        }
+
+        val updatedEscala = currentEscala.copy(ondas = ondasFinais, data = BrasilDate.hoje())
+        setEscalaDoTurno(turno, updatedEscala)
+        updateOndasForCurrentTurno()
+        return updatedEscala
+    }
+
+    /**
      * Limpa TODAS as ondas do turno atual (reais, slots e pré-escala).
      * Usado para recomeçar o dia/turno do zero (ex.: import errado).
      */
     fun limparTodasOndas() {
         viewModelScope.launch {
             try {
-                escalaMutex.withLock {
-                    val turno = _turnoAtual.value
-                    val currentEscala = (_escalasPorTurno.value[turno] ?: null) ?: return@withLock
-                    if (currentEscala.ondas.isEmpty()) return@withLock
-
-                    val updatedEscala = currentEscala.copy(ondas = emptyList(), data = BrasilDate.hoje())
-                    setEscalaDoTurno(turno, updatedEscala)
-                    updateOndasForCurrentTurno()
-                    escalaRepository.saveEscala(currentBaseId, updatedEscala)
-                }
+                val escalaAtualizada = editarEscalaDoTurno { currentEscala ->
+                    if (currentEscala.ondas.isEmpty()) null
+                    else currentEscala.copy(ondas = emptyList(), data = BrasilDate.hoje())
+                } ?: return@launch
+                // Tela NA HORA (não esperar o eco do Firestore) + gravação em
+                // paralelo — o await pendendo com a rede ruim não segura o app
+                updateOndasForCurrentTurno()
                 _message.value = "Todas as ondas do turno foram limpas"
+                viewModelScope.launch {
+                    try {
+                        escalaRepository.saveEscala(currentBaseId, escalaAtualizada)
+                        Log.w("AplicarEscala", "✅ ondas limpas gravadas: ${escalaAtualizada.data}")
+                    } catch (e: Exception) {
+                        Log.e("AplicarEscala", "❌ gravação da limpeza falhou: ${e.message}", e)
+                        _error.value = "Limpo no aparelho, mas não gravou na nuvem — verifique a conexão."
+                    }
+                }
             } catch (e: Exception) {
                 Log.e("OperationalViewModel", "Erro ao limpar ondas: ${e.message}", e)
                 _error.value = "Erro ao limpar ondas: ${e.message}"
@@ -1386,21 +1487,46 @@ class OperationalViewModel(application: Application) : AndroidViewModel(applicat
      * Aplica as ondas montadas a partir do TEXTO colado (ParserEscalaTexto),
      * substituindo as ondas do turno selecionado. Motoristas já vinculados
      * pelo nome no parser; os sem vínculo entram como LIVRE.
+     * @param turnoDestino turno detectado no texto colado (ex.: rotas "J8_AM1" = AM1).
+     *   Diferente do turno aberto e cadastrado na base → aplica lá e troca a aba.
      */
-    fun aplicarEscalaTexto(ondasNovas: List<Onda>) {
+    fun aplicarEscalaTexto(ondasNovas: List<Onda>, turnoDestino: String? = null) {
         if (ondasNovas.isEmpty()) return
         viewModelScope.launch {
             try {
                 val totalMotoristas = ondasNovas.sumOf { onda -> onda.itens.count { !it.motoristaId.startsWith("slot_") } }
-                escalaMutex.withLock {
-                    val turno = _turnoAtual.value
-                    val currentEscala = (_escalasPorTurno.value[turno] ?: null) ?: return@withLock
-                    val updatedEscala = currentEscala.copy(ondas = ondasNovas, data = BrasilDate.hoje())
-                    setEscalaDoTurno(turno, updatedEscala)
-                    updateOndasForCurrentTurno()
-                    escalaRepository.saveEscala(currentBaseId, updatedEscala)
+                val destino = turnoDestino
+                    ?.takeIf { it.isNotBlank() && it in _turnosDaBase.value && it != _turnoAtual.value }
+                if (destino != null) _turnoAtual.value = destino
+                // Mutação sob o lock; gravação fora (await pendendo prendia o mutex)
+                val escalaAtualizada = editarEscalaDoTurno { currentEscala ->
+                    currentEscala.copy(ondas = ondasNovas, data = BrasilDate.hoje())
+                } ?: return@launch
+                // Tela NA HORA: não esperar o eco do Firestore — com a rede ruim
+                // o await pendia e as ondas só apareciam ao trocar de turno
+                updateOndasForCurrentTurno()
+                if (destino != null) {
+                    // Mesmos passos do changeTurno: badge de disponibilidade e o
+                    // listener de escala precisam acompanhar o novo turno
+                    atualizarDisponibilidadeMap()
+                    if (currentBaseId.isNotBlank() && escalaDataHoje.isNotBlank()) {
+                        startEscalaListener(currentBaseId, escalaDataHoje)
+                    }
                 }
-                _message.value = "Escala do texto aplicada: ${ondasNovas.size} ondas, $totalMotoristas motoristas"
+                val noDestino = destino?.let { " no turno $it" } ?: ""
+                _message.value = "Escala do texto aplicada$noDestino: ${ondasNovas.size} ondas, $totalMotoristas motoristas"
+                Log.w("AplicarEscala", "aplicada$noDestino: ${ondasNovas.size} ondas, $totalMotoristas motoristas")
+                // Gravação em paralelo: o await do Firestore pode pender minutos
+                // com a rede ruim — não pode segurar o fluxo do app
+                viewModelScope.launch {
+                    try {
+                        escalaRepository.saveEscala(currentBaseId, escalaAtualizada)
+                        Log.w("AplicarEscala", "✅ gravada no Firestore: ${escalaAtualizada.data}_$destino")
+                    } catch (e: Exception) {
+                        Log.e("AplicarEscala", "❌ gravação falhou: ${e.message}", e)
+                        _error.value = "A escala está no aparelho, mas não gravou na nuvem — verifique a conexão e aplique de novo."
+                    }
+                }
             } catch (e: Exception) {
                 Log.e("OperationalViewModel", "Erro ao aplicar escala do texto: ${e.message}", e)
                 _error.value = "Erro ao aplicar a escala do texto: ${e.message}"
@@ -1412,91 +1538,29 @@ class OperationalViewModel(application: Application) : AndroidViewModel(applicat
         if (actions.isEmpty()) return
         viewModelScope.launch {
             try {
-                escalaMutex.withLock {
-                    val turno = _turnoAtual.value
-                    var currentEscala = (_escalasPorTurno.value[turno] ?: null) ?: return@withLock
-
-                    val ondas = currentEscala.ondas.toMutableList()
-                    val dataEscala = BrasilDate.hoje()
-
-                    android.util.Log.d("OperationalVM", "🚀 Iniciando processamento de ${actions.size} ações em massa")
-                    
-                    for (action in actions) {
-                        val motoristaId = action.motoristaId
-                        val nome = action.nome
-                        val ondaIndex = action.ondaIndex
-                        val vaga = action.vaga ?: ""
-
-                        android.util.Log.d("OperationalVM", "📦 Processando: $nome (ID: $motoristaId) -> Onda $ondaIndex, Vaga $vaga, Rota ${action.rota ?: "(preservar)"}")
-
-                        // 1. Remover de qualquer onda que ele já esteja, capturando os dados
-                        //    atuais: ao mover (ex.: da PRÉ-ESCALA para uma onda real), rota,
-                        //    sacas, modalidade e nota são PRESERVADOS quando a ação não informa.
-                        var itemAnterior: OndaItem? = null
-                        for (i in ondas.indices) {
-                            val anterior = ondas[i].itens.firstOrNull { it.motoristaId == motoristaId }
-                            if (anterior != null) itemAnterior = anterior
-                            val itensFiltrados = ondas[i].itens.filter { it.motoristaId != motoristaId }
-                            if (itensFiltrados.size != ondas[i].itens.size) {
-                                ondas[i] = ondas[i].copy(itens = itensFiltrados)
-                            }
-                        }
-
-                        // 2. Garantir que a onda de destino existe
-                        //    (numeração ignora a PRÉ-ESCALA: 1ª, 2ª, 3ª... são ondas reais)
-                        while (ondaIndex >= ondas.size) {
-                            val numero = ondas.count { !it.nome.equals("PRÉ-ESCALA", true) } + 1
-                            ondas.add(Onda(nome = "${numero}ª ONDA", horario = "", itens = emptyList()))
-                        }
-
-                        // 3. Adicionar na onda correta; null na ação = preservar o valor anterior
-                        val targetOnda = ondas[ondaIndex]
-                        val rota = action.rota ?: itemAnterior?.rota ?: ""
-                        val sacas = action.sacas ?: itemAnterior?.sacas
-                        val vagaNormalized = vaga.trim().let { v ->
-                            if (v.isEmpty()) "" else if (v.length == 1) "0$v" else v
-                        }
-                        val rotaNormalized = rota.trim().uppercase()
-
-                        val novoItem = OndaItem(
-                            motoristaId = motoristaId,
-                            nome = nome,
-                            horario = targetOnda.horario,
-                            vaga = vagaNormalized,
-                            rota = rotaNormalized,
-                            hasPdf = itemAnterior?.hasPdf ?: false,
-                            sacas = sacas,
-                            modalidade = itemAnterior?.modalidade ?: "FROTA",
-                            nota = itemAnterior?.nota
+                // Mutação sob o lock, que DEVOLVE o resultado; gravação e
+                // status ficam FORA do lock — awaits pendendo (rede ruim)
+                // prendiam o mutex e travavam em silêncio o turno inteiro.
+                // lock/unlock explícitos + helper: o inliner do K1.9.22 falha
+                // ao inline this withLock com retorno de valor dentro
+                escalaMutex.lock()
+                val mutacao = try {
+                    mutacaoAplicarAcoes(actions)
+                } finally {
+                    escalaMutex.unlock()
+                }
+                mutacao.escala?.let { escalaRepository.saveEscala(currentBaseId, it) }
+                mutacao.statusPendentes.forEach { status ->
+                    try {
+                        motoristaRepository.updateStatusMotorista(
+                            motoristaId = status.motoristaId,
+                            baseId = currentBaseId,
+                            estado = "A_CAMINHO",
+                            mensagem = status.mensagem,
+                            vagaAtual = status.vaga,
+                            rotaAtual = status.rota
                         )
-                        
-                        val itensAtualizados = (targetOnda.itens + novoItem).sortedBy { 
-                            it.vaga.toIntOrNull() ?: Int.MAX_VALUE 
-                        }
-                        ondas[ondaIndex] = targetOnda.copy(itens = itensAtualizados)
-
-                        // 4. Atualizar status individual no Firestore
-                        try {
-                            motoristaRepository.updateStatusMotorista(
-                                motoristaId = motoristaId,
-                                baseId = currentBaseId,
-                                estado = "A_CAMINHO",
-                                mensagem = "Dados atualizados via Assistente!",
-                                vagaAtual = vagaNormalized.takeIf { it.isNotBlank() },
-                                rotaAtual = rotaNormalized.takeIf { it.isNotBlank() }
-                            )
-                        } catch (_: Exception) {}
-                    }
-
-                    // PRÉ-ESCALA vazia (todos distribuídos) sai da lista automaticamente
-                    val ondasFinais = ondas.filterNot {
-                        it.nome.equals("PRÉ-ESCALA", true) && it.itens.isEmpty()
-                    }
-
-                    val updatedEscala = currentEscala.copy(ondas = ondasFinais, data = dataEscala)
-                    setEscalaDoTurno(turno, updatedEscala)
-                    updateOndasForCurrentTurno()
-                    escalaRepository.saveEscala(currentBaseId, updatedEscala)
+                    } catch (_: Exception) {}
                 }
                 _message.value = "Escala atualizada (${actions.size} motoristas)"
             } catch (e: Exception) {
@@ -1504,6 +1568,95 @@ class OperationalViewModel(application: Application) : AndroidViewModel(applicat
                 _error.value = "Erro ao atualizar: ${e.message}"
             }
         }
+    }
+
+    /**
+     * Lógica de [bulkApplyScaleActions] sob o lock: aplica todas as ações da
+     * IA na escala do turno atual (remove de onde estava, garante a onda e
+     * reinsere com vaga/rota/sacas). Gravação/status ficam com o chamador.
+     */
+    private fun mutacaoAplicarAcoes(actions: List<BulkScaleAction>): MutacaoEscala {
+        val turno = _turnoAtual.value
+        val currentEscala = (_escalasPorTurno.value[turno] ?: null) ?: return MutacaoEscala(null)
+        val statusPendentes = mutableListOf<StatusMotoristaPendente>()
+
+        val ondas = currentEscala.ondas.toMutableList()
+        val dataEscala = BrasilDate.hoje()
+
+        android.util.Log.d("OperationalVM", "🚀 Iniciando processamento de ${actions.size} ações em massa")
+
+        for (action in actions) {
+            val motoristaId = action.motoristaId
+            val nome = action.nome
+            val ondaIndex = action.ondaIndex
+            val vaga = action.vaga ?: ""
+
+            android.util.Log.d("OperationalVM", "📦 Processando: $nome (ID: $motoristaId) -> Onda $ondaIndex, Vaga $vaga, Rota ${action.rota ?: "(preservar)"}")
+
+            // 1. Remover de qualquer onda que ele já esteja, capturando os dados
+            //    atuais: ao mover (ex.: da PRÉ-ESCALA para uma onda real), rota,
+            //    sacas, modalidade e nota são PRESERVADOS quando a ação não informa.
+            var itemAnterior: OndaItem? = null
+            for (i in ondas.indices) {
+                val anterior = ondas[i].itens.firstOrNull { it.motoristaId == motoristaId }
+                if (anterior != null) itemAnterior = anterior
+                val itensFiltrados = ondas[i].itens.filter { it.motoristaId != motoristaId }
+                if (itensFiltrados.size != ondas[i].itens.size) {
+                    ondas[i] = ondas[i].copy(itens = itensFiltrados)
+                }
+            }
+
+            // 2. Garantir que a onda de destino existe
+            //    (numeração ignora a PRÉ-ESCALA: 1ª, 2ª, 3ª... são ondas reais)
+            while (ondaIndex >= ondas.size) {
+                val numero = ondas.count { !it.nome.equals("PRÉ-ESCALA", true) } + 1
+                ondas.add(Onda(nome = "${numero}ª ONDA", horario = "", itens = emptyList()))
+            }
+
+            // 3. Adicionar na onda correta; null na ação = preservar o valor anterior
+            val targetOnda = ondas[ondaIndex]
+            val rota = action.rota ?: itemAnterior?.rota ?: ""
+            val sacas = action.sacas ?: itemAnterior?.sacas
+            val vagaNormalized = vaga.trim().let { v ->
+                if (v.isEmpty()) "" else if (v.length == 1) "0$v" else v
+            }
+            val rotaNormalized = rota.trim().uppercase()
+
+            val novoItem = OndaItem(
+                motoristaId = motoristaId,
+                nome = nome,
+                horario = targetOnda.horario,
+                vaga = vagaNormalized,
+                rota = rotaNormalized,
+                hasPdf = itemAnterior?.hasPdf ?: false,
+                sacas = sacas,
+                modalidade = itemAnterior?.modalidade ?: "FROTA",
+                nota = itemAnterior?.nota
+            )
+
+            val itensAtualizados = (targetOnda.itens + novoItem).sortedBy {
+                it.vaga.toIntOrNull() ?: Int.MAX_VALUE
+            }
+            ondas[ondaIndex] = targetOnda.copy(itens = itensAtualizados)
+
+            // 4. Status individual — coletado para atualizar DEPOIS do lock
+            statusPendentes.add(StatusMotoristaPendente(
+                motoristaId,
+                vagaNormalized.takeIf { it.isNotBlank() },
+                rotaNormalized.takeIf { it.isNotBlank() },
+                "Dados atualizados via Assistente!"
+            ))
+        }
+
+        // PRÉ-ESCALA vazia (todos distribuídos) sai da lista automaticamente
+        val ondasFinais = ondas.filterNot {
+            it.nome.equals("PRÉ-ESCALA", true) && it.itens.isEmpty()
+        }
+
+        val updatedEscala = currentEscala.copy(ondas = ondasFinais, data = dataEscala)
+        setEscalaDoTurno(turno, updatedEscala)
+        updateOndasForCurrentTurno()
+        return MutacaoEscala(updatedEscala, statusPendentes)
     }
 
     /**
@@ -1860,6 +2013,7 @@ class OperationalViewModel(application: Application) : AndroidViewModel(applicat
                 if (snapshot != null && snapshot.exists()) {
                     val escala = snapshot.toObject(Escala::class.java)
                     if (escala != null) {
+                        Log.w("EscalaListener", "📥 turno=$turnoAtual ondas=${escala.ondas.size} cache=$isFromCache")
                         viewModelScope.launch {
                             escalaMutex.withLock {
                                 setEscalaDoTurno(turnoAtual, escala)

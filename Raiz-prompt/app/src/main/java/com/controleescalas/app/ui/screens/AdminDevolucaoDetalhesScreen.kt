@@ -1,29 +1,49 @@
 package com.controleescalas.app.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.controleescalas.app.data.models.Devolucao
 import com.controleescalas.app.ui.components.AppCard
 import com.controleescalas.app.ui.components.AppTopBar
+import com.controleescalas.app.ui.components.CampoAcesso
+import com.controleescalas.app.ui.components.PremiumBackground
 import com.controleescalas.app.ui.theme.*
 import com.controleescalas.app.ui.viewmodels.DevolucaoViewModel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+private fun qtdPacotes(n: Int) = if (n == 1) "1 pacote" else "$n pacotes"
+
+private val PERIODOS = listOf<Pair<String?, String>>(null to "Tudo", "hoje" to "Hoje", "semana" to "Semana", "mes" to "Mês")
+
+/** Devoluções de um motorista, agrupadas por dia; tocar abre os IDs dos pacotes */
 @Composable
 fun AdminDevolucaoDetalhesScreen(
     baseId: String,
@@ -32,529 +52,275 @@ fun AdminDevolucaoDetalhesScreen(
     onDismiss: () -> Unit,
     viewModel: DevolucaoViewModel = viewModel()
 ) {
-    var filtroData by remember { mutableStateOf<String?>(null) } // "hoje", "semana", "mes"
-    var idPacoteFiltro by remember { mutableStateOf("") }
-    var showFilterMenu by remember { mutableStateOf(false) }
-    var devolucaoSelecionada by remember { mutableStateOf<com.controleescalas.app.data.models.Devolucao?>(null) }
-    
-    val devolucoes by viewModel.devolucoesMotorista.collectAsState()
-    val contagemPorDia by viewModel.contagemPorDia.collectAsState()
+    var periodo by remember { mutableStateOf<String?>(null) }
+    var buscaId by remember { mutableStateOf("") }
+    var selecionada by remember { mutableStateOf<Devolucao?>(null) }
+
+    val todas by viewModel.devolucoesMotorista.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val error by viewModel.error.collectAsState()
     val message by viewModel.message.collectAsState()
-    
-    val snackbarHostState = remember { SnackbarHostState() }
-    val coroutineScope = rememberCoroutineScope()
-    
-    // Verificar se há filtros ativos
-    val temFiltrosAtivos = filtroData != null || idPacoteFiltro.isNotBlank()
-    
-    // Debounce para busca de ID
-    var debounceJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    
-    // Função para recarregar dados
-    fun recarregarDados() {
+
+    val snackbar = remember { SnackbarHostState() }
+
+    // O ViewModel é o mesmo da lista: ignora o que sobrou de outro motorista
+    val devolucoes = remember(todas, motoristaId) {
+        todas.filter { it.motoristaId == motoristaId }.sortedByDescending { it.timestamp }
+    }
+
+    LaunchedEffect(periodo, buscaId) {
+        if (buscaId.isNotEmpty()) delay(350)
         viewModel.carregarDevolucoesMotorista(
             baseId = baseId,
             motoristaId = motoristaId,
-            filtroData = filtroData,
-            idPacoteFiltro = idPacoteFiltro.takeIf { it.isNotBlank() }
+            filtroData = periodo,
+            idPacoteFiltro = buscaId.trim().takeIf { it.isNotEmpty() }
         )
     }
-    
-    LaunchedEffect(filtroData, idPacoteFiltro) {
-        debounceJob?.cancel()
-        debounceJob = launch {
-            delay(300)
-            recarregarDados()
+    LaunchedEffect(message, error) {
+        val texto = error ?: message
+        if (!texto.isNullOrBlank()) {
+            viewModel.limparMensagem()
+            snackbar.showSnackbar(texto)
         }
     }
-    
-    LaunchedEffect(Unit) {
-        recarregarDados()
+
+    // Pacotes por dia, na ordem do mais recente
+    val porDia = remember(devolucoes) {
+        devolucoes.groupBy { it.data }.toList()
     }
-    
-    // Mensagens de sucesso/erro
-    LaunchedEffect(message) {
-        message?.let { msg ->
-            if (msg.isNotBlank()) {
-                coroutineScope.launch {
-                    snackbarHostState.showSnackbar(
-                        message = msg,
-                        duration = SnackbarDuration.Short
-                    )
-                    delay(3500)
-                    viewModel.limparMensagem()
-                }
-            }
-        }
-    }
-    
-    LaunchedEffect(error) {
-        error?.let { errorMsg ->
-            if (errorMsg.isNotBlank()) {
-                coroutineScope.launch {
-                    snackbarHostState.showSnackbar(
-                        message = errorMsg,
-                        duration = SnackbarDuration.Short
-                    )
-                }
-            }
-        }
-    }
-    
+    val totalPacotes = devolucoes.sumOf { it.quantidade }
+    val filtrando = periodo != null || buscaId.isNotBlank()
+
     Scaffold(
+        containerColor = Color.Transparent,
         topBar = {
             AppTopBar(
-                title = "Devoluções",
-                subtitle = motoristaNome,
-                navigationIcon = Icons.Default.ArrowBack,
-                onNavigationClick = onDismiss,
-                actions = {
-                    // Menu de 3 pontos com filtros
-                    Box {
-                        IconButton(onClick = { showFilterMenu = true }) {
-                            Icon(
-                                Icons.Default.MoreVert,
-                                contentDescription = "Filtros"
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = showFilterMenu,
-                            onDismissRequest = { showFilterMenu = false },
-                            modifier = Modifier.background(Color.White)
-                        ) {
-                            DropdownMenuItem(
-                                text = {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text("Hoje", color = if (filtroData == "hoje") MeliBlue else TextBlack)
-                                        if (filtroData == "hoje") {
-                                            Icon(
-                                                Icons.Default.Check,
-                                                contentDescription = null,
-                                                tint = MeliBlue,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    }
-                                },
-                                onClick = {
-                                    filtroData = if (filtroData == "hoje") null else "hoje"
-                                    showFilterMenu = false
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text("Esta Semana", color = if (filtroData == "semana") MeliBlue else TextBlack)
-                                        if (filtroData == "semana") {
-                                            Icon(
-                                                Icons.Default.Check,
-                                                contentDescription = null,
-                                                tint = MeliBlue,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    }
-                                },
-                                onClick = {
-                                    filtroData = if (filtroData == "semana") null else "semana"
-                                    showFilterMenu = false
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text("Este Mês", color = if (filtroData == "mes") MeliBlue else TextBlack)
-                                        if (filtroData == "mes") {
-                                            Icon(
-                                                Icons.Default.Check,
-                                                contentDescription = null,
-                                                tint = MeliBlue,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    }
-                                },
-                                onClick = {
-                                    filtroData = if (filtroData == "mes") null else "mes"
-                                    showFilterMenu = false
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text("Todos", color = if (filtroData == null) MeliBlue else TextBlack)
-                                        if (filtroData == null) {
-                                            Icon(
-                                                Icons.Default.Check,
-                                                contentDescription = null,
-                                                tint = MeliBlue,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    }
-                                },
-                                onClick = {
-                                    filtroData = null
-                                    showFilterMenu = false
-                                }
-                            )
-                            if (temFiltrosAtivos) {
-                                HorizontalDivider(color = TextGrayLightMode.copy(alpha = 0.3f))
-                                DropdownMenuItem(
-                                    text = {
-                                        Text("Limpar Filtros", color = TextGrayLightMode)
-                                    },
-                                    onClick = {
-                                        filtroData = null
-                                        idPacoteFiltro = ""
-                                        showFilterMenu = false
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
+                title = motoristaNome.ifBlank { "Devoluções" },
+                subtitle = "Devoluções",
+                navigationIcon = Icons.AutoMirrored.Filled.ArrowBack,
+                onNavigationClick = onDismiss
             )
         },
-        containerColor = Color.White
-    ) { paddingValues ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
-        ) {
-            when {
-                isLoading && devolucoes.isEmpty() -> {
-                    // Loading inicial
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(color = MeliBlue)
-                    }
-                }
-                else -> {
-                    // Lista com campo de pesquisa no scroll
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        // Total por dia
-                        if (contagemPorDia.isNotEmpty()) {
-                            item {
-                                AppCard {
-                                    Column(
-                                        modifier = Modifier.padding(16.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            "Total por Dia",
-                                            color = MeliBlue,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        contagemPorDia.toList().sortedByDescending { (_, total) -> total }.forEach { (data, total) ->
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween
-                                            ) {
-                                                Text(data, color = TextBlack)
-                                                val devolucoesText = if (total == 1) {
-                                                    "01 devolução"
-                                                } else {
-                                                    String.format("%02d devoluções", total)
-                                                }
-                                                Text(devolucoesText, color = TextGrayLightMode)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        
-                        // Campo de pesquisa
-                        item {
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                OutlinedTextField(
-                                    value = idPacoteFiltro,
-                                    onValueChange = { idPacoteFiltro = it },
-                                    label = { Text("Buscar por ID do Pacote", color = TextGrayLightMode) },
-                                    placeholder = { Text("Digite o ID...", color = TextGrayLightMode.copy(alpha = 0.5f)) },
-                                    leadingIcon = {
-                                        Icon(
-                                            Icons.Default.Search,
-                                            contentDescription = "Buscar",
-                                            tint = MeliBlue
-                                        )
-                                    },
-                                    trailingIcon = {
-                                        if (idPacoteFiltro.isNotBlank()) {
-                                            IconButton(onClick = { idPacoteFiltro = "" }) {
-                                                Icon(
-                                                    Icons.Default.Clear,
-                                                    contentDescription = "Limpar busca",
-                                                    tint = TextGrayLightMode
-                                                )
-                                            }
-                                        }
-                                    },
-                                    singleLine = true,
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedTextColor = TextBlack,
-                                        unfocusedTextColor = TextBlack,
-                                        focusedBorderColor = MeliBlue,
-                                        unfocusedBorderColor = CardBorderLight,
-                                        focusedLabelColor = MeliBlue,
-                                        unfocusedLabelColor = TextGrayLightMode
-                                    ),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                
-                                // Contador de resultados
-                                if (devolucoes.isNotEmpty() || temFiltrosAtivos) {
-                                    Text(
-                                        if (devolucoes.isEmpty() && temFiltrosAtivos) {
-                                            "Nenhuma devolução encontrada com os filtros aplicados"
-                                        } else {
-                                            "${devolucoes.size} devolução(ões) encontrada(s)"
-                                        },
-                                        color = if (devolucoes.isEmpty() && temFiltrosAtivos) TextGrayLightMode else TextBlack,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        modifier = Modifier.padding(horizontal = 4.dp)
-                                    )
-                                }
-                            }
-                        }
-                        
-                        // Estado vazio sem filtros
-                        if (devolucoes.isEmpty() && !temFiltrosAtivos) {
-                            item {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 64.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(16.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Inventory2,
-                                            contentDescription = "Nenhuma devolução",
-                                            modifier = Modifier.size(64.dp),
-                                            tint = TextGrayLightMode
-                                        )
-                                        Text(
-                                            "Nenhuma devolução encontrada",
-                                            color = TextGrayLightMode,
-                                            style = MaterialTheme.typography.titleMedium
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        
-                        // Estado vazio com filtros ativos
-                        if (devolucoes.isEmpty() && temFiltrosAtivos) {
-                            item {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 64.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(16.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Default.SearchOff,
-                                            contentDescription = "Nenhum resultado",
-                                            modifier = Modifier.size(64.dp),
-                                            tint = TextGrayLightMode
-                                        )
-                                        Text(
-                                            "Nenhuma devolução encontrada",
-                                            color = TextGrayLightMode,
-                                            style = MaterialTheme.typography.titleMedium
-                                        )
-                                        Text(
-                                            "Tente ajustar os filtros",
-                                            color = TextGrayLightMode,
-                                            style = MaterialTheme.typography.bodyMedium
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        
-                        // Lista de devoluções - Card simplificado (apenas quantidade, data e hora)
-                        items(devolucoes) { devolucao ->
-                            AppCard(
-                                modifier = Modifier.fillMaxWidth(),
-                                onClick = {
-                                    // Abrir diálogo com os IDs dos pacotes
-                                    devolucaoSelecionada = devolucao
-                                }
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(16.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(
-                                        modifier = Modifier.weight(1f),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        // Ícone indicativo
-                                        Icon(
-                                            Icons.Default.Inventory2,
-                                            contentDescription = null,
-                                            tint = MeliBlue,
-                                            modifier = Modifier.size(32.dp)
-                                        )
-                                        Column {
-                                            // Quantidade de pacotes
-                                            Text(
-                                                "${devolucao.quantidade} ${if (devolucao.quantidade == 1) "pacote" else "pacotes"}",
-                                                color = TextBlack,
-                                                style = MaterialTheme.typography.titleMedium,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            Spacer(modifier = Modifier.height(4.dp))
-                                            // Data e hora
-                                            Text(
-                                                "${devolucao.data} - ${devolucao.hora}",
-                                                color = TextGrayLightMode,
-                                                style = MaterialTheme.typography.bodyMedium
-                                            )
-                                        }
-                                    }
-                                    
-                                    // Ícone de seta para indicar que é clicável
-                                    Icon(
-                                        Icons.Default.ChevronRight,
-                                        contentDescription = "Ver IDs dos pacotes",
-                                        tint = TextGrayLightMode
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+        snackbarHost = {
+            SnackbarHost(snackbar) { dados ->
+                Snackbar(snackbarData = dados, containerColor = TextBlack, contentColor = Color.White)
             }
-            
-            // Dialog para mostrar IDs dos pacotes
-            devolucaoSelecionada?.let { devolucao ->
-                AlertDialog(
-                    onDismissRequest = { devolucaoSelecionada = null },
-                    title = {
-                        Column {
-                            Text(
-                                "IDs dos Pacotes",
-                                color = TextBlack,
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                "${devolucao.data} - ${devolucao.hora}",
-                                color = TextGrayLightMode,
-                                style = MaterialTheme.typography.bodySmall
+        }
+    ) { padding ->
+        PremiumBackground(
+            modifier = Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()),
+            faixaAmarela = true
+        ) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 16.dp, top = 16.dp, end = 16.dp,
+                    bottom = 24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                ),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                item {
+                    AppCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(verticalAlignment = Alignment.Bottom) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        if (filtrando) "Pacotes no filtro" else "Pacotes devolvidos",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = TextGrayLightMode
+                                    )
+                                    Text(
+                                        if (isLoading && devolucoes.isEmpty()) "…" else "$totalPacotes",
+                                        style = MaterialTheme.typography.headlineMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextBlack
+                                    )
+                                }
+                                Text(
+                                    qtdDevolucoes(devolucoes.size),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextGrayLightMode,
+                                    modifier = Modifier.padding(bottom = 6.dp)
+                                )
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.horizontalScroll(rememberScrollState())
+                            ) {
+                                PERIODOS.forEach { (valor, rotulo) ->
+                                    val sel = periodo == valor
+                                    Surface(
+                                        onClick = { periodo = valor },
+                                        shape = RoundedCornerShape(50),
+                                        color = if (sel) MeliBlue else LightSurfaceVariant,
+                                        contentColor = if (sel) Color.White else TextBlack
+                                    ) {
+                                        Text(
+                                            rotulo,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            CampoAcesso(
+                                value = buscaId,
+                                onValueChange = { buscaId = it },
+                                label = "Buscar ID do pacote",
+                                icone = Icons.Default.Search,
+                                imeAction = ImeAction.Search,
+                                trailing = if (buscaId.isNotEmpty()) {
+                                    {
+                                        IconButton(onClick = { buscaId = "" }) {
+                                            Icon(Icons.Default.Close, contentDescription = "Limpar busca", tint = TextGrayLightMode)
+                                        }
+                                    }
+                                } else null
                             )
                         }
-                    },
-                    text = {
-                        if (devolucao.idsPacotes.isEmpty()) {
+                    }
+                }
+
+                when {
+                    devolucoes.isEmpty() && isLoading -> item {
+                        Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = MeliBlue)
+                        }
+                    }
+                    devolucoes.isEmpty() -> item {
+                        AppCard(modifier = Modifier.fillMaxWidth()) {
                             Text(
-                                "Nenhum ID de pacote encontrado",
-                                color = TextGrayLightMode
+                                if (filtrando) "Nenhuma devolução com esse filtro." else "Nenhuma devolução registrada.",
+                                color = TextGrayLightMode,
+                                style = MaterialTheme.typography.bodyMedium,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
                             )
-                        } else {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .verticalScroll(rememberScrollState()),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                        }
+                    }
+                    else -> porDia.forEach { (dia, doDia) ->
+                        item(key = "dia-$dia") {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 8.dp)
                             ) {
                                 Text(
-                                    "Total: ${devolucao.idsPacotes.size} ${if (devolucao.idsPacotes.size == 1) "pacote" else "pacotes"}",
+                                    dia,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = TextBlack,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Bold
+                                    modifier = Modifier.weight(1f)
                                 )
-                                HorizontalDivider(color = TextGrayLightMode.copy(alpha = 0.3f))
-                                devolucao.idsPacotes.forEachIndexed { index, idPacote ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            "${index + 1}.",
-                                            color = MeliBlue,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.width(24.dp)
-                                        )
-                                        Text(
-                                            idPacote,
-                                            color = TextBlack,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            modifier = Modifier.weight(1f)
-                                        )
+                                Text(
+                                    qtdPacotes(doDia.sumOf { it.quantidade }),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextGrayLightMode
+                                )
+                            }
+                        }
+                        item(key = "lista-$dia") {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color.White,
+                                shadowElevation = 2.dp,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column {
+                                    doDia.forEachIndexed { i, dev ->
+                                        if (i > 0) HorizontalDivider(color = CardBorderLight, modifier = Modifier.padding(start = 70.dp))
+                                        LinhaDevolucao(dev) { selecionada = dev }
                                     }
                                 }
                             }
                         }
-                    },
-                    confirmButton = {
-                        TextButton(
-                            onClick = { devolucaoSelecionada = null }
-                        ) {
-                            Text("Fechar", color = MeliBlue)
-                        }
-                    },
-                    containerColor = Color.White,
-                    titleContentColor = TextBlack,
-                    textContentColor = TextBlack
-                )
-            }
-            
-            // SnackbarHost para mensagens
-            SnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier.align(Alignment.BottomCenter)
-            ) { snackbarData ->
-                val messageText = snackbarData.visuals.message
-                val isError = error != null || messageText.contains("erro", ignoreCase = true)
-                Snackbar(
-                    snackbarData = snackbarData,
-                    containerColor = if (isError) Color(0xFFEF4444) else MeliBlue,
-                    contentColor = TextWhite
-                )
+                    }
+                }
             }
         }
     }
+
+    selecionada?.let { dev ->
+        DialogoPacotes(dev) { selecionada = null }
+    }
+}
+
+@Composable
+private fun LinhaDevolucao(dev: Devolucao, onClick: () -> Unit) {
+    Surface(onClick = onClick, color = Color.Transparent) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            Box(
+                modifier = Modifier.size(40.dp).clip(CircleShape).background(LightSurfaceVariant),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.Inventory2, contentDescription = null, tint = MeliBlue, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(qtdPacotes(dev.quantidade), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = TextBlack)
+                Text("às ${dev.hora}", style = MaterialTheme.typography.bodySmall, color = TextGrayLightMode)
+            }
+            Icon(Icons.Default.ChevronRight, contentDescription = "Ver IDs dos pacotes", tint = TextGrayLightMode)
+        }
+    }
+}
+
+@Composable
+private fun DialogoPacotes(dev: Devolucao, onFechar: () -> Unit) {
+    val clipboard = LocalClipboardManager.current
+    var copiado by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onFechar,
+        containerColor = Color.White,
+        title = {
+            Column {
+                Text(qtdPacotes(dev.idsPacotes.size), color = TextBlack, fontWeight = FontWeight.Bold)
+                Text("${dev.data} às ${dev.hora}", style = MaterialTheme.typography.bodySmall, color = TextGrayLightMode)
+            }
+        },
+        text = {
+            if (dev.idsPacotes.isEmpty()) {
+                Text("Sem IDs registrados nesta devolução.", color = TextGrayLightMode)
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    dev.idsPacotes.forEachIndexed { i, id ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(LightSurfaceVariant)
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Text("${i + 1}", style = MaterialTheme.typography.labelMedium, color = TextGrayLightMode, modifier = Modifier.width(24.dp))
+                            Text(id, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace, color = TextBlack)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onFechar) { Text("Fechar", color = MeliBlue, fontWeight = FontWeight.SemiBold) }
+        },
+        dismissButton = if (dev.idsPacotes.isNotEmpty()) {
+            {
+                TextButton(onClick = {
+                    clipboard.setText(AnnotatedString(dev.idsPacotes.joinToString("\n")))
+                    copiado = true
+                }) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = null, tint = MeliBlue, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (copiado) "Copiado" else "Copiar IDs", color = MeliBlue)
+                }
+            }
+        } else null
+    )
 }

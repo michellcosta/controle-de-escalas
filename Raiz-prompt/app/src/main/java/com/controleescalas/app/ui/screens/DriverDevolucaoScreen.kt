@@ -19,6 +19,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -126,202 +131,142 @@ fun DriverDevolucaoScreen(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    // Card de formulário
-                    AppCard {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                    val abrirScanner: (Boolean) -> Unit = { multiplo ->
+                        modoMultiplosScans = multiplo
+                        if (multiplo) pacotesEscaneados = emptyList()
+                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                            PackageManager.PERMISSION_GRANTED
                         ) {
-                            // Campo ID do Pacote
+                            showScanner = true
+                        } else {
+                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                        }
+                    }
+
+                    // Ação principal: escanear as etiquetas
+                    AppCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .clip(CircleShape)
+                                    .background(MeliYellow),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.QrCodeScanner, null, tint = TextBlack, modifier = Modifier.size(32.dp))
+                            }
+                            Text(
+                                "Devolva pacotes ao galpão",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextBlack,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                "Aponte a câmera para a etiqueta. Dá para ler vários pacotes seguidos e registrar todos de uma vez.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextGrayLightMode,
+                                textAlign = TextAlign.Center
+                            )
+                            AppButton(
+                                text = "Escanear pacotes",
+                                icon = Icons.Default.QrCodeScanner,
+                                onClick = { abrirScanner(true) },
+                                enabled = !isLoading,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+
+                    // Alternativa: digitar o código
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        HorizontalDivider(modifier = Modifier.weight(1f), color = CardBorderLight)
+                        Text(
+                            "ou digite o código",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextGrayLightMode,
+                            modifier = Modifier.padding(horizontal = 12.dp)
+                        )
+                        HorizontalDivider(modifier = Modifier.weight(1f), color = CardBorderLight)
+                    }
+
+                    AppCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             OutlinedTextField(
                                 value = idPacote,
-                                onValueChange = { 
-                                    // Permitir apenas números
-                                    if (it.all { char -> char.isDigit() }) {
-                                        idPacote = it
-                                    }
+                                onValueChange = {
+                                    if (it.length <= 11 && it.all { c -> c.isDigit() }) idPacote = it
                                 },
-                                label = { Text("ID do Pacote *", color = TextGrayLightMode) },
-                                placeholder = { Text("12345678912", color = TextGrayLightMode.copy(alpha = 0.5f)) },
-                                leadingIcon = {
-                                    Icon(Icons.Default.QrCode, null, tint = MeliBlue)
-                                },
+                                label = { Text("Código do pacote") },
+                                placeholder = { Text("11 números") },
                                 trailingIcon = {
-                                    IconButton(
-                                        onClick = {
-                                            // Verificar permissão de câmera
-                                            when {
-                                                ContextCompat.checkSelfPermission(
-                                                    context,
-                                                    Manifest.permission.CAMERA
-                                                ) == PackageManager.PERMISSION_GRANTED -> {
-                                                    showScanner = true
-                                                }
-                                                else -> {
-                                                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                                                }
-                                            }
-                                        }
-                                    ) {
-                                        Icon(Icons.Default.CameraAlt, "Escanear", tint = MeliBlue)
+                                    IconButton(onClick = { abrirScanner(false) }) {
+                                        Icon(Icons.Default.CameraAlt, "Ler com a câmera", tint = MeliBlue)
                                     }
                                 },
                                 isError = error != null && idPacote.isNotBlank(),
-                                supportingText = if (error != null && idPacote.isNotBlank()) {
-                                    { Text(error ?: "", color = Color(0xFFEF4444)) }
-                                } else {
-                                    { Text("Digite 11 dígitos ou escaneie o código", color = TextGrayLightMode) }
+                                supportingText = {
+                                    Row(Modifier.fillMaxWidth()) {
+                                        Text(
+                                            if (error != null && idPacote.isNotBlank()) error ?: "" else "Fica no código de barras da etiqueta",
+                                            color = if (error != null && idPacote.isNotBlank()) StatusError else TextGrayLightMode,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text("${idPacote.length}/11", color = TextGrayLightMode)
+                                    }
                                 },
                                 singleLine = true,
                                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                                     keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
                                 ),
+                                shape = RoundedCornerShape(8.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
-                                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    focusedTextColor = TextBlack,
+                                    unfocusedTextColor = TextBlack,
                                     focusedBorderColor = MeliBlue,
-                                    unfocusedBorderColor = TextGrayLightMode,
+                                    unfocusedBorderColor = CardBorderLight,
                                     focusedLabelColor = MeliBlue,
                                     unfocusedLabelColor = TextGrayLightMode
                                 ),
                                 modifier = Modifier.fillMaxWidth()
                             )
-                            
-                            // Data/Hora atual (não editável)
-                            OutlinedTextField(
-                                value = "$dataAtual - $horaAtual",
-                                onValueChange = {},
-                                label = { Text("Data/Hora Atual", color = TextGrayLightMode) },
-                                leadingIcon = {
-                                    Icon(Icons.Default.AccessTime, null, tint = NeonOrange)
-                                },
-                                enabled = false,
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    disabledTextColor = TextGrayLightMode,
-                                    disabledBorderColor = TextGrayLightMode.copy(alpha = 0.5f),
-                                    disabledLabelColor = TextGrayLightMode.copy(alpha = 0.7f)
-                                ),
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.AccessTime, null, tint = TextGrayLightMode, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    "Será registrada em $dataAtual às $horaAtual",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextGrayLightMode
+                                )
+                            }
+                            AppButton(
+                                text = "Registrar devolução",
+                                onClick = { showConfirmDialog = true },
+                                isLoading = isLoading,
+                                enabled = idPacote.length == 11,
                                 modifier = Modifier.fillMaxWidth()
                             )
-                            
-                            // NOVO: Botão para modo múltiplos scans
-                            OutlinedButton(
-                                onClick = {
-                                    modoMultiplosScans = true
-                                    pacotesEscaneados = emptyList()
-                                    when {
-                                        ContextCompat.checkSelfPermission(
-                                            context,
-                                            Manifest.permission.CAMERA
-                                        ) == PackageManager.PERMISSION_GRANTED -> {
-                                            showScanner = true
-                                        }
-                                        else -> {
-                                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                                        }
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MeliBlue)
-                            ) {
-                                Icon(Icons.Default.QrCodeScanner, null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Escanear Pacotes", style = MaterialTheme.typography.bodyMedium)
-                            }
-
-                            // Volume do bip do escaneamento (toca no canal de alarme;
-                            // este controle apenas atenua — padrão 100%, audível)
-                            CardSomEscaneamento(modifier = Modifier.fillMaxWidth())
-
-                            // Botões
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Button(
-                                    onClick = { showConfirmDialog = true },
-                                    enabled = !isLoading && idPacote.isNotBlank(),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MeliBlue,
-                                        contentColor = Color.White
-                                    ),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .defaultMinSize(minWidth = 0.dp)
-                                ) {
-                                    if (isLoading) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(20.dp),
-                                            color = Color.Black,
-                                            strokeWidth = 2.dp
-                                        )
-                                    } else {
-                                        BoxWithConstraints {
-                                            val hasSpace = maxWidth > 120.dp
-                                            if (hasSpace) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.Center
-                                                ) {
-                                                    Icon(
-                                                        Icons.Default.Check, 
-                                                        null, 
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                    Spacer(modifier = Modifier.width(4.dp))
-                                                    Text(
-                                                        "Registrar", 
-                                                        fontWeight = FontWeight.Bold,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                }
-                                            } else {
-                                                if (maxWidth > 60.dp) {
-                                                    Text(
-                                                        "Registrar", 
-                                                        fontWeight = FontWeight.Bold,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                } else {
-                                                    Icon(
-                                                        Icons.Default.Check, 
-                                                        null, 
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                                
-                                OutlinedButton(
-                                    onClick = onDismiss,
-                                    enabled = !isLoading,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .defaultMinSize(minWidth = 0.dp),
-                                    colors = ButtonDefaults.outlinedButtonColors(
-                                        contentColor = TextGrayLightMode
-                                    )
-                                ) {
-                                    Text(
-                                        "Cancelar", 
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
                         }
                     }
-                    
-                    // Botão Ver Histórico
-                    AppButton(
-                        text = "Ver Histórico",
-                        onClick = onNavigateToHistorico,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+
+                    // Histórico e ajuste do som, como linhas de lista
+                    AppCard(modifier = Modifier.fillMaxWidth(), onClick = onNavigateToHistorico) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.History, null, tint = MeliBlue, modifier = Modifier.size(24.dp))
+                            Spacer(Modifier.width(14.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("Minhas devoluções", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = TextBlack)
+                                Text("Veja o que você já devolveu", style = MaterialTheme.typography.bodySmall, color = TextGrayLightMode)
+                            }
+                            Icon(Icons.Default.ChevronRight, null, tint = TextGrayLightMode)
+                        }
+                    }
+
+                    CardSomEscaneamento(modifier = Modifier.fillMaxWidth())
                 }
                 
                 LaunchedEffect(message) {
@@ -376,15 +321,13 @@ fun DriverDevolucaoScreen(
                 onDismissRequest = { showConfirmDialog = false },
                 containerColor = MaterialTheme.colorScheme.surface,
                 title = {
-                    Text("Confirmar Devolução", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
+                    Text("Registrar devolução?", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
                 },
                 text = {
                     Column {
-                        Text("ID do Pacote: $idPacote", color = MaterialTheme.colorScheme.onSurface)
+                        Text("Pacote $idPacote", color = MaterialTheme.colorScheme.onSurface)
                         Spacer(modifier = Modifier.height(8.dp))
-                        Text("Data/Hora: $dataAtual - $horaAtual", color = MaterialTheme.colorScheme.onSurface)
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text("Deseja registrar esta devolução?", color = TextGrayLightMode)
+                        Text("$dataAtual às $horaAtual", color = MaterialTheme.colorScheme.onSurface)
                     }
                 },
                 confirmButton = {
@@ -403,7 +346,7 @@ fun DriverDevolucaoScreen(
                             contentColor = Color.White
                         )
                     ) {
-                        Text("Confirmar", fontWeight = FontWeight.Bold)
+                        Text("Registrar", fontWeight = FontWeight.Bold)
                     }
                 },
                 dismissButton = {
@@ -446,9 +389,9 @@ fun DriverDevolucaoScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            "1. Clique no ícone de câmera ao lado do campo ID\n" +
-                                    "2. Aponte a câmera para o QR Code ou código de barras\n" +
-                                    "3. O ID será preenchido automaticamente",
+                            "1. Toque em Escanear pacotes\n" +
+                                    "2. Aponte a câmera para a etiqueta de cada pacote\n" +
+                                    "3. Toque em registrar para enviar todos",
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         
@@ -460,8 +403,8 @@ fun DriverDevolucaoScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            "• O ID do pacote deve ter exatamente 11 dígitos numéricos\n" +
-                                    "• Cada ID só pode ser registrado uma vez (globalmente)\n" +
+                            "• O código do pacote tem 11 números\n" +
+                                    "• Cada pacote só pode ser registrado uma vez\n" +
                                     "• A data/hora é registrada automaticamente\n" +
                                     "• Você pode ver seu histórico de devoluções",
                             color = MaterialTheme.colorScheme.onSurface

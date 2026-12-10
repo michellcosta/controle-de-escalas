@@ -1,28 +1,38 @@
 package com.controleescalas.app.ui.screens
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.controleescalas.app.ui.components.AppCard
 import com.controleescalas.app.ui.components.AppTopBar
+import com.controleescalas.app.ui.components.CampoAcesso
+import com.controleescalas.app.ui.components.PremiumBackground
 import com.controleescalas.app.ui.theme.*
 import com.controleescalas.app.ui.viewmodels.DevolucaoViewModel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import android.util.Log
 
-@OptIn(ExperimentalMaterial3Api::class)
+internal fun qtdDevolucoes(n: Int) = if (n == 1) "1 devolução" else "$n devoluções"
+
+/** Motoristas que registraram devoluções na base; busca por nome ou ID de pacote */
 @Composable
 fun AdminDevolucoesScreen(
     baseId: String,
@@ -30,330 +40,167 @@ fun AdminDevolucoesScreen(
     onMotoristaClick: (String, String) -> Unit, // motoristaId, motoristaNome
     viewModel: DevolucaoViewModel = viewModel()
 ) {
-    // Log quando a tela é renderizada
-    android.util.Log.e("DEBUG", "🔵 AdminDevolucoesScreen: Tela renderizada, baseId: $baseId, callback null: ${onMotoristaClick == null}")
-    println("🔵 AdminDevolucoesScreen: Tela renderizada, baseId: $baseId")
-    android.util.Log.e("DEBUG", "🔵 AdminDevolucoesScreen: ViewModel is null: ${viewModel == null}")
-    println("🔵 AdminDevolucoesScreen: ViewModel is null: ${viewModel == null}")
-    var nomeFiltro by remember { mutableStateOf("") }
+    var busca by remember { mutableStateOf("") }
     val motoristas by viewModel.motoristasComDevolucoes.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val error by viewModel.error.collectAsState()
     val message by viewModel.message.collectAsState()
-    
-    // Log quando motoristas mudam
-    LaunchedEffect(motoristas) {
-        android.util.Log.e("DEBUG", "🔵 AdminDevolucoesScreen: motoristas atualizados - count: ${motoristas.size}, isLoading: $isLoading")
-        println("🔵 AdminDevolucoesScreen: motoristas atualizados - count: ${motoristas.size}, isLoading: $isLoading")
-        motoristas.forEachIndexed { index, motorista ->
-            android.util.Log.e("DEBUG", "🔵 AdminDevolucoesScreen: motorista[$index]: ${motorista.motoristaNome} (${motorista.totalDevolucoes} devoluções)")
-            println("🔵 AdminDevolucoesScreen: motorista[$index]: ${motorista.motoristaNome} (${motorista.totalDevolucoes} devoluções)")
+
+    val snackbar = remember { SnackbarHostState() }
+    var carregouUmaVez by remember { mutableStateOf(false) }
+
+    // Busca com espera curta para não consultar a cada letra
+    LaunchedEffect(busca) {
+        if (busca.isNotEmpty()) delay(350)
+        viewModel.carregarMotoristasComDevolucoes(baseId, busca.trim().takeIf { it.isNotEmpty() })
+    }
+    // Só conta como carregado depois de uma carga de verdade (isLoading nasce false)
+    var viuCarregando by remember { mutableStateOf(false) }
+    LaunchedEffect(isLoading) {
+        if (isLoading) viuCarregando = true else if (viuCarregando) carregouUmaVez = true
+    }
+    LaunchedEffect(message, error) {
+        val texto = error ?: message
+        if (!texto.isNullOrBlank()) {
+            viewModel.limparMensagem()
+            snackbar.showSnackbar(texto)
         }
     }
-    
-    val snackbarHostState = remember { SnackbarHostState() }
-    val coroutineScope = rememberCoroutineScope()
-    
-    // Verificar se há filtros ativos
-    val temFiltrosAtivos = nomeFiltro.isNotBlank()
-    
-    // Debounce para busca em tempo real
-    var debounceJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    
-    // Função para recarregar dados
-    fun recarregarDados() {
-        android.util.Log.e("DEBUG", "🔵 AdminDevolucoesScreen: recarregarDados() chamado - baseId: $baseId, filtro: '$nomeFiltro'")
-        println("🔵 AdminDevolucoesScreen: recarregarDados() chamado - baseId: $baseId, filtro: '$nomeFiltro'")
-        viewModel.carregarMotoristasComDevolucoes(baseId, nomeFiltro.takeIf { it.isNotBlank() })
-    }
-    
-    LaunchedEffect(nomeFiltro) {
-        android.util.Log.e("DEBUG", "🔵 AdminDevolucoesScreen: LaunchedEffect(nomeFiltro) executado - filtro: '$nomeFiltro'")
-        println("🔵 AdminDevolucoesScreen: LaunchedEffect(nomeFiltro) executado - filtro: '$nomeFiltro'")
-        debounceJob?.cancel()
-        debounceJob = launch {
-            delay(300)
-            recarregarDados()
-        }
-    }
-    
-    LaunchedEffect(Unit) {
-        android.util.Log.e("DEBUG", "🔵 AdminDevolucoesScreen: LaunchedEffect(Unit) executado - carregando dados iniciais")
-        println("🔵 AdminDevolucoesScreen: LaunchedEffect(Unit) executado - carregando dados iniciais")
-        recarregarDados()
-    }
-    
-    // Mensagens de sucesso/erro
-    LaunchedEffect(message) {
-        message?.let { msg ->
-            if (msg.isNotBlank()) {
-                coroutineScope.launch {
-                    snackbarHostState.showSnackbar(
-                        message = msg,
-                        duration = SnackbarDuration.Short
-                    )
-                    delay(3500)
-                    viewModel.limparMensagem()
-                }
-            }
-        }
-    }
-    
-    LaunchedEffect(error) {
-        error?.let { errorMsg ->
-            if (errorMsg.isNotBlank()) {
-                coroutineScope.launch {
-                    snackbarHostState.showSnackbar(
-                        message = errorMsg,
-                        duration = SnackbarDuration.Short
-                    )
-                }
-            }
-        }
-    }
-    
+
+    val totalRegistros = motoristas.sumOf { it.totalDevolucoes }
+
     Scaffold(
+        containerColor = Color.Transparent,
         topBar = {
             AppTopBar(
                 title = "Devoluções",
-                navigationIcon = Icons.Default.ArrowBack,
+                subtitle = "Pacotes devolvidos pelos motoristas",
+                navigationIcon = Icons.AutoMirrored.Filled.ArrowBack,
                 onNavigationClick = onDismiss
-                )
+            )
         },
-        containerColor = Color.White
-    ) { paddingValues ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
+        snackbarHost = {
+            SnackbarHost(snackbar) { dados ->
+                Snackbar(snackbarData = dados, containerColor = TextBlack, contentColor = Color.White)
+            }
+        }
+    ) { padding ->
+        PremiumBackground(
+            modifier = Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()),
+            faixaAmarela = true
         ) {
-            when {
-                isLoading && motoristas.isEmpty() -> {
-                    // Loading inicial
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(color = MeliBlue)
-                    }
-                }
-                else -> {
-                    // Lista com campo de pesquisa no scroll
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        // Campo de pesquisa
-                        item {
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                OutlinedTextField(
-                                    value = nomeFiltro,
-                                    onValueChange = { nomeFiltro = it },
-                                    label = { Text("Pesquisar Motorista", color = TextGrayLightMode) },
-                                    placeholder = { Text("Digite o nome do motorista ou ID do pacote...", color = TextGrayLightMode.copy(alpha = 0.5f)) },
-                                    leadingIcon = {
-                                        Icon(
-                                            Icons.Default.Search,
-                                            contentDescription = "Buscar",
-                                            tint = MeliBlue
-                                        )
-                                    },
-                                    trailingIcon = {
-                                        if (nomeFiltro.isNotBlank()) {
-                                            IconButton(onClick = { nomeFiltro = "" }) {
-                                                Icon(
-                                                    Icons.Default.Clear,
-                                                    contentDescription = "Limpar busca",
-                                                    tint = TextGrayLightMode
-                                                )
-                                            }
-                                        }
-                                    },
-                                    singleLine = true,
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedTextColor = TextBlack,
-                                        unfocusedTextColor = TextBlack,
-                                        focusedBorderColor = MeliBlue,
-                                        unfocusedBorderColor = CardBorderLight,
-                                        focusedLabelColor = MeliBlue,
-                                        unfocusedLabelColor = TextGrayLightMode
-                                    ),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                
-                                // Contador de resultados
-                                if (motoristas.isNotEmpty() || temFiltrosAtivos) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 16.dp, top = 16.dp, end = 16.dp,
+                    bottom = 24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                ),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                item {
+                    AppCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(verticalAlignment = Alignment.Bottom) {
+                                Column(Modifier.weight(1f)) {
                                     Text(
-                                        if (motoristas.isEmpty() && temFiltrosAtivos) {
-                                            "Nenhum motorista encontrado com os filtros aplicados"
-                                        } else {
-                                            "${motoristas.size} motorista(s) encontrado(s)"
-                                        },
-                                        color = if (motoristas.isEmpty() && temFiltrosAtivos) TextGrayLightMode else TextBlack,
+                                        if (busca.isBlank()) "Devoluções na base" else "Devoluções encontradas",
                                         style = MaterialTheme.typography.bodyMedium,
-                                        modifier = Modifier.padding(horizontal = 4.dp)
+                                        color = TextGrayLightMode
+                                    )
+                                    Text(
+                                        if (!carregouUmaVez && motoristas.isEmpty()) "…" else "$totalRegistros",
+                                        style = MaterialTheme.typography.headlineMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextBlack
                                     )
                                 }
+                                Text(
+                                    if (motoristas.size == 1) "1 motorista" else "${motoristas.size} motoristas",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextGrayLightMode,
+                                    modifier = Modifier.padding(bottom = 6.dp)
+                                )
                             }
-                        }
-                        
-                        // Estado vazio sem filtros
-                        if (motoristas.isEmpty() && !temFiltrosAtivos) {
-                            item {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 64.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(16.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Person,
-                                            contentDescription = "Nenhum motorista",
-                                            modifier = Modifier.size(64.dp),
-                                            tint = TextGrayLightMode
-                                        )
-                                        Text(
-                                            "Nenhum motorista com devoluções",
-                                            color = TextGrayLightMode,
-                                            style = MaterialTheme.typography.titleMedium
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        
-                        // Estado vazio com filtros ativos
-                        if (motoristas.isEmpty() && temFiltrosAtivos) {
-                            item {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 64.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(16.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Default.SearchOff,
-                                            contentDescription = "Nenhum resultado",
-                                            modifier = Modifier.size(64.dp),
-                                            tint = TextGrayLightMode
-                                        )
-                                        Text(
-                                            "Nenhum motorista encontrado",
-                                            color = TextGrayLightMode,
-                                            style = MaterialTheme.typography.titleMedium
-                                        )
-                                        Text(
-                                            "Tente ajustar a busca",
-                                            color = TextGrayLightMode,
-                                            style = MaterialTheme.typography.bodyMedium
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        
-                        // Lista de motoristas
-                        item {
-                            android.util.Log.e("DEBUG", "🔵 AdminDevolucoesScreen: Renderizando lista - ${motoristas.size} motoristas")
-                            println("🔵 AdminDevolucoesScreen: Renderizando lista - ${motoristas.size} motoristas")
-                            Spacer(modifier = Modifier.height(0.dp)) // Item invisível para log
-                        }
-                        items(motoristas) { motorista ->
-                            android.util.Log.e("DEBUG", "🔵 AdminDevolucoesScreen: Renderizando item - ${motorista.motoristaNome}")
-                            println("🔵 AdminDevolucoesScreen: Renderizando item - ${motorista.motoristaNome}")
-                            AppCard(
-                                modifier = Modifier.fillMaxWidth(),
-                                onClick = {
-                                    android.util.Log.e("DEBUG", "🔵 [HYP-A] AdminDevolucoesScreen: CLICK DETECTED - motorista: ${motorista.motoristaNome}, ID: ${motorista.motoristaId}")
-                                    println("🔵 [HYP-A] AdminDevolucoesScreen: Click detected - motorista: ${motorista.motoristaNome}, ID: ${motorista.motoristaId}")
-                                    android.util.Log.e("DEBUG", "🔵 [HYP-B] AdminDevolucoesScreen: About to call onMotoristaClick - callback is null: ${onMotoristaClick == null}")
-                                    println("🔵 [HYP-B] AdminDevolucoesScreen: About to call onMotoristaClick - callback is null: ${onMotoristaClick == null}")
-                                    try {
-                                        onMotoristaClick(motorista.motoristaId, motorista.motoristaNome)
-                                        android.util.Log.e("DEBUG", "🔵 [HYP-B] AdminDevolucoesScreen: onMotoristaClick callback executed SUCCESSFULLY")
-                                        println("🔵 [HYP-B] AdminDevolucoesScreen: onMotoristaClick callback executed")
-                                    } catch (e: Exception) {
-                                        android.util.Log.e("DEBUG", "❌ [HYP-B] AdminDevolucoesScreen: ERROR calling onMotoristaClick - ${e.message}")
-                                        println("❌ [HYP-B] AdminDevolucoesScreen: ERROR calling onMotoristaClick - ${e.message}")
-                                        e.printStackTrace()
-                                    }
-                                }
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(16.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(
-                                        modifier = Modifier.weight(1f),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        // Ícone indicativo
-                                        Icon(
-                                            Icons.Default.Person,
-                                            contentDescription = null,
-                                            tint = MeliBlue,
-                                            modifier = Modifier.size(32.dp)
-                                        )
-                                        Column {
-                                            Text(
-                                                motorista.motoristaNome,
-                                                color = TextBlack,
-                                                style = MaterialTheme.typography.titleMedium,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            Spacer(modifier = Modifier.height(4.dp))
-                                            Text(
-                                                if (motorista.totalDevolucoes == 1) {
-                                                    "01 devolução"
-                                                } else {
-                                                    String.format("%02d devoluções", motorista.totalDevolucoes)
-                                                },
-                                                color = TextGrayLightMode,
-                                                style = MaterialTheme.typography.bodyMedium
-                                            )
+                            CampoAcesso(
+                                value = busca,
+                                onValueChange = { busca = it },
+                                label = "Motorista ou ID do pacote",
+                                icone = Icons.Default.Search,
+                                imeAction = ImeAction.Search,
+                                trailing = if (busca.isNotEmpty()) {
+                                    {
+                                        IconButton(onClick = { busca = "" }) {
+                                            Icon(Icons.Default.Close, contentDescription = "Limpar busca", tint = TextGrayLightMode)
                                         }
                                     }
-                                    
-                                    Icon(
-                                        Icons.Default.ChevronRight,
-                                        contentDescription = "Ver detalhes",
-                                        tint = TextGrayLightMode
-                                    )
-                                }
-                            }
+                                } else null
+                            )
                         }
                     }
                 }
+
+                when {
+                    motoristas.isEmpty() && (!carregouUmaVez || isLoading) -> item {
+                        Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = MeliBlue)
+                        }
+                    }
+                    motoristas.isEmpty() -> item {
+                        AppCard(modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                if (busca.isNotBlank()) "Nada encontrado para \"$busca\"."
+                                else "Nenhuma devolução registrada ainda. Quando um motorista devolver pacotes pelo app, ele aparece aqui.",
+                                color = TextGrayLightMode,
+                                style = MaterialTheme.typography.bodyMedium,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                    else -> items(motoristas, key = { it.motoristaId }) { m ->
+                        CartaoMotoristaDevolucao(
+                            nome = m.motoristaNome,
+                            total = m.totalDevolucoes,
+                            onClick = { onMotoristaClick(m.motoristaId, m.motoristaNome) }
+                        )
+                    }
+                }
             }
-            
-            // SnackbarHost para mensagens
-            SnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier.align(Alignment.BottomCenter)
-            ) { snackbarData ->
-                val messageText = snackbarData.visuals.message
-                val isError = error != null || messageText.contains("erro", ignoreCase = true)
-                Snackbar(
-                    snackbarData = snackbarData,
-                    containerColor = if (isError) Color(0xFFEF4444) else MeliBlue,
-                    contentColor = TextWhite
+        }
+    }
+}
+
+@Composable
+private fun CartaoMotoristaDevolucao(nome: String, total: Int, onClick: () -> Unit) {
+    val iniciais = nome.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.let { p ->
+        when {
+            p.size >= 2 -> "${p.first().first()}${p.last().first()}"
+            p.size == 1 -> p.first().take(1)
+            else -> "?"
+        }
+    }.uppercase()
+
+    AppCard(modifier = Modifier.fillMaxWidth(), onClick = onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier.size(44.dp).clip(CircleShape).background(MeliYellow),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(iniciais, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = TextBlack)
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    nome,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextBlack,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
+                Text(qtdDevolucoes(total), style = MaterialTheme.typography.bodySmall, color = TextGrayLightMode)
             }
+            Icon(Icons.Default.ChevronRight, contentDescription = "Ver devoluções de $nome", tint = TextGrayLightMode)
         }
     }
 }

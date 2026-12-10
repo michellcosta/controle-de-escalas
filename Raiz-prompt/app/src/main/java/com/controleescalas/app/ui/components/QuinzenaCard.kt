@@ -67,7 +67,7 @@ fun QuinzenaCard(
                         modifier = Modifier.size(24.dp)
                     )
                     Text(
-                        text = "DIAS TRABALHADOS",
+                        text = "TURNOS TRABALHADOS",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         color = TextBlack
@@ -76,7 +76,7 @@ fun QuinzenaCard(
 
                 // Total em destaque
                 Text(
-                    text = "$totalDias dias",
+                    text = "$totalDias ${if (totalDias == 1) "turno" else "turnos"}",
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
                     color = MeliBlue
@@ -130,7 +130,7 @@ private fun QuinzenaSection(
                 color = TextGrayLightMode
             )
             Text(
-                text = "$dias/$maxDias",
+                text = "$dias ${if (dias == 1) "turno" else "turnos"}",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
                 color = cor

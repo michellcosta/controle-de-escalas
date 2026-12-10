@@ -1,546 +1,263 @@
 package com.controleescalas.app.ui.screens
 
-import androidx.compose.foundation.background
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ExitToApp
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Business
+import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import androidx.navigation.NamedNavArgument
-import androidx.navigation.navArgument
-import com.controleescalas.app.data.repositories.FeedbackRepository
-import com.controleescalas.app.data.models.FeedbackStatus
-import com.controleescalas.app.ui.theme.*
-import kotlinx.coroutines.launch
 import com.controleescalas.app.data.FirebaseManager
 import com.controleescalas.app.data.NotificationService
-import com.controleescalas.app.data.models.Base
-import com.controleescalas.app.data.models.Feedback
-import androidx.compose.ui.platform.LocalContext
+import com.controleescalas.app.data.models.FeedbackStatus
 import com.controleescalas.app.ui.components.AppTopBar
-import com.google.firebase.firestore.ListenerRegistration
-import kotlinx.coroutines.tasks.await
-import androidx.compose.runtime.DisposableEffect
+import com.controleescalas.app.ui.components.ItemMenuFlutuante
+import com.controleescalas.app.ui.components.MenuFlutuante
 import com.controleescalas.app.ui.components.PremiumBackground
+import com.controleescalas.app.ui.theme.*
+import com.controleescalas.app.ui.viewmodels.BaseApprovalViewModel
+import com.controleescalas.app.ui.viewmodels.FeedbackViewModel
+import com.google.firebase.firestore.DocumentChange
+import com.google.firebase.firestore.Query
 
-sealed class SuperAdminNavItem(
-    val route: String,
-    val icon: ImageVector,
-    val label: String,
-    val shortLabel: String = label // Label curto para evitar quebra de texto
-) {
-    object Dashboard : SuperAdminNavItem(
-        route = "superadmin_dashboard",
-        icon = Icons.Default.Dashboard,
-        label = "Dashboard",
-        shortLabel = "Início"
-    )
-    
-    object Transportadoras : SuperAdminNavItem(
-        route = "superadmin_transportadoras",
-        icon = Icons.Default.Business,
-        label = "Transportadoras",
-        shortLabel = "Bases"
-    )
-    
-    object Relatorios : SuperAdminNavItem(
-        route = "superadmin_relatorios",
-        icon = Icons.Default.BarChart,
-        label = "Relatórios",
-        shortLabel = "Relatórios"
-    )
-    
-    object Usuarios : SuperAdminNavItem(
-        route = "superadmin_usuarios",
-        icon = Icons.Default.People,
-        label = "Usuários",
-        shortLabel = "Usuários"
-    )
-}
+private const val ROTA_TRANSPORTADORAS = "superadmin_transportadoras"
+private const val ROTA_FEEDBACKS = "superadmin_feedbacks"
+private const val ROTA_CONTA = "superadmin_conta"
 
-@OptIn(ExperimentalMaterial3Api::class)
+private val ITENS_MENU = listOf(
+    ItemMenuFlutuante(ROTA_TRANSPORTADORAS, Icons.Default.Business, "Transportadoras"),
+    ItemMenuFlutuante(ROTA_FEEDBACKS, Icons.Default.Forum, "Feedbacks"),
+    ItemMenuFlutuante(ROTA_CONTA, Icons.Default.Person, "Conta")
+)
+
+/**
+ * App do Super Admin, enxuto em três abas: Transportadoras, Feedbacks e Conta.
+ * As listas ficam em ViewModels deste nível, então os avisos do menu (pendentes,
+ * feedbacks novos) acompanham na hora o que é aprovado ou lido.
+ */
 @Composable
 fun SuperAdminAppScaffold(
     superAdminId: String,
-    onNavigateToBase: (String) -> Unit, // ✅ NOVO: Callback para navegar para base
+    onNavigateToBase: (String) -> Unit,
     onLogout: () -> Unit
 ) {
     val navController = rememberNavController()
-    val navBackStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = navBackStackEntry?.destination?.route
-    
+    val rotaAtual = navController.currentBackStackEntryAsState().value?.destination?.route
     val context = LocalContext.current
-    val notificationService = remember { NotificationService(context) }
-    
-    var showMenu by remember { mutableStateOf(false) }
-    
-    // Contador de feedbacks novos e bases pendentes
-    var novosFeedbacksCount by remember { mutableStateOf(0) }
-    var transportadorasPendentesCount by remember { mutableStateOf(0) }
-    
-    // IDs já notificados para evitar duplicatas
-    var basesNotificadas by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var feedbacksNotificados by remember { mutableStateOf<Set<String>>(emptySet()) }
-    
-    // Referências aos listeners
-    var basesListener by remember { mutableStateOf<ListenerRegistration?>(null) }
-    var feedbacksListener by remember { mutableStateOf<ListenerRegistration?>(null) }
-    
-    // Carregar contador de feedbacks novos e inicializar IDs já notificados
+    val notificacoes = remember { NotificationService(context) }
+
+    val basesVm: BaseApprovalViewModel = viewModel()
+    val feedbackVm: FeedbackViewModel = viewModel()
+
+    val bases by basesVm.bases.collectAsState()
+    val carregandoBases by basesVm.isLoading.collectAsState()
+    val processando by basesVm.processando.collectAsState()
+    val mensagem by basesVm.message.collectAsState()
+    val erro by basesVm.error.collectAsState()
+    val feedbacks by feedbackVm.feedbacks.collectAsState()
+
+    var detalheId by rememberSaveable { mutableStateOf<String?>(null) }
+    val baseDetalhe = bases.find { it.id == detalheId }
+
+    // Rejeitar/excluir nos detalhes remove a base da lista: volta para a lista
+    LaunchedEffect(detalheId, baseDetalhe, carregandoBases) {
+        if (detalheId != null && baseDetalhe == null && !carregandoBases) detalheId = null
+    }
+    BackHandler(enabled = detalheId != null) { detalheId = null }
+
     LaunchedEffect(Unit) {
-        try {
-            val feedbackRepository = FeedbackRepository()
-            val feedbacks = feedbackRepository.getAllFeedbacks()
-            novosFeedbacksCount = feedbacks.count { it.status == FeedbackStatus.NOVO }
-            
-            // Inicializar IDs já notificados com feedbacks existentes
-            feedbacksNotificados = feedbacks.map { it.id }.toSet()
-            
-            // Buscar bases existentes para inicializar IDs já notificados
-            val firestore = FirebaseManager.firestore
-            val basesSnapshot = firestore.collection("bases").get().await()
-            basesNotificadas = basesSnapshot.documents.map { it.id }.toSet()
-            
-            // Contar bases pendentes para badge
-            transportadorasPendentesCount = basesSnapshot.documents.count { doc ->
-                (doc.get("statusAprovacao") as? String) == "pendente"
-            }
-        } catch (e: Exception) {
-            println("⚠️ SuperAdminAppScaffold: Erro ao inicializar: ${e.message}")
-        }
-        
-        // Configurar listeners
-        val firestore = FirebaseManager.firestore
-        try {
-            // Listener para novas bases
-            basesListener = firestore.collection("bases")
-                .whereEqualTo("statusAprovacao", "pendente")
-                .addSnapshotListener { snapshot, error ->
-                    if (error != null) {
-                        println("❌ SuperAdminAppScaffold: Erro no listener de bases: ${error.message}")
-                        return@addSnapshotListener
-                    }
-                    
-                    snapshot?.documentChanges?.forEach { change ->
-                        if (change.type == com.google.firebase.firestore.DocumentChange.Type.ADDED) {
-                            val baseId = change.document.id
-                            if (!basesNotificadas.contains(baseId)) {
-                                val base = change.document.toObject(Base::class.java)
-                                if (base.statusAprovacao == "pendente") {
-                                    notificationService.sendSuperAdminNovaBaseNotification(
-                                        transportadoraNome = base.transportadora ?: "Transportadora",
-                                        baseNome = base.nome ?: "Base"
-                                    )
-                                    basesNotificadas = basesNotificadas + baseId
-                                    println("✅ SuperAdminAppScaffold: Super admin notificado sobre nova base: ${base.nome}")
-                                }
-                            }
-                        }
-                    }
-                }
-            
-            // Listener para novos feedbacks
-            feedbacksListener = firestore.collection("feedbacks")
-                .orderBy("data", com.google.firebase.firestore.Query.Direction.DESCENDING)
-                .limit(50) // Limitar para performance
-                .addSnapshotListener { snapshot, error ->
-                    if (error != null) {
-                        println("❌ SuperAdminAppScaffold: Erro no listener de feedbacks: ${error.message}")
-                        return@addSnapshotListener
-                    }
-                    
-                    snapshot?.documentChanges?.forEach { change ->
-                        if (change.type == com.google.firebase.firestore.DocumentChange.Type.ADDED) {
-                            val feedbackId = change.document.id
-                            if (!feedbacksNotificados.contains(feedbackId)) {
-                                try {
-                                    val feedbackDoc = change.document.toObject(Feedback::class.java)
-                                    
-                                    if (feedbackDoc != null) {
-                                        val feedback = feedbackDoc.copy(id = feedbackId)
-                                        notificationService.sendSuperAdminNovoFeedbackNotification(
-                                            adminNome = feedback.adminNome ?: "Admin",
-                                            baseNome = feedback.baseNome ?: "Base",
-                                            mensagem = feedback.mensagem ?: ""
-                                        )
-                                        feedbacksNotificados = feedbacksNotificados + feedbackId
-                                        if (feedback.status == FeedbackStatus.NOVO) {
-                                            novosFeedbacksCount++
-                                        }
-                                        println("✅ SuperAdminAppScaffold: Super admin notificado sobre novo feedback de ${feedback.adminNome}")
-                                    }
-                                } catch (e: Exception) {
-                                    println("⚠️ SuperAdminAppScaffold: Erro ao processar feedback: ${e.message}")
-                                }
-                            }
-                        }
-                    }
-                }
-        } catch (e: Exception) {
-            println("❌ SuperAdminAppScaffold: Erro ao configurar listeners: ${e.message}")
-        }
+        basesVm.loadBases()
+        feedbackVm.carregarTodosFeedbacks()
     }
-    
-    // Cleanup dos listeners quando o composable for desmontado
+
+    // Avisos de novidade: a primeira leitura só registra o que já existe;
+    // o que chegar depois gera notificação e recarrega a lista correspondente
     DisposableEffect(Unit) {
-        onDispose {
-            basesListener?.remove()
-            feedbacksListener?.remove()
-        }
-    }
-    
-    Scaffold(
-        topBar = {
-            AppTopBar(
-                title = "Super Admin",
-                actions = {
-                    IconButton(onClick = { showMenu = true }) {
-                        Icon(
-                            Icons.Default.MoreVert,
-                            contentDescription = "Menu"
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = showMenu,
-                        onDismissRequest = { showMenu = false },
-                        modifier = Modifier.background(MaterialTheme.colorScheme.surface)
-                    ) {
-                        // Feedbacks (com badge de novos)
-                        DropdownMenuItem(
-                            text = {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Feedback,
-                                            contentDescription = null,
-                                            tint = MeliBlue,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                        Text("Feedbacks", color = MaterialTheme.colorScheme.onSurface)
-                                    }
-                                    if (novosFeedbacksCount > 0) {
-                                        Badge(
-                                            containerColor = NeonOrange,
-                                            contentColor = Color.White
-                                        ) {
-                                            Text(
-                                                text = novosFeedbacksCount.toString(),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = Color.White
-                                            )
-                                        }
-                                    }
-                                }
-                            },
-                            onClick = {
-                                showMenu = false
-                                navController.navigate("superadmin_feedbacks")
-                            }
-                        )
+        val firestore = FirebaseManager.firestore
+        var primeiraBases = true
+        var primeiraFeedbacks = true
 
-                        HorizontalDivider(color = CardBorderLight)
-
-                        // Configurações do Sistema
-                        DropdownMenuItem(
-                            text = {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Default.Settings,
-                                        contentDescription = null,
-                                        tint = MeliBlue,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Text("Configurações", color = MaterialTheme.colorScheme.onSurface)
-                                }
-                            },
-                            onClick = {
-                                showMenu = false
-                                navController.navigate("superadmin_configuracoes")
-                            }
-                        )
-
-                        // Histórico de Ações
-                        DropdownMenuItem(
-                            text = {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Default.History,
-                                        contentDescription = null,
-                                        tint = NeonPurple,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Text("Histórico", color = MaterialTheme.colorScheme.onSurface)
-                                }
-                            },
-                            onClick = {
-                                showMenu = false
-                                navController.navigate("superadmin_historico")
-                            }
-                        )
-
-                        // Minha Conta
-                        DropdownMenuItem(
-                            text = {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Default.Person,
-                                        contentDescription = null,
-                                        tint = MeliBlue,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Text("Minha Conta", color = MaterialTheme.colorScheme.onSurface)
-                                }
-                            },
-                            onClick = {
-                                showMenu = false
-                                navController.navigate("superadmin_conta")
-                            }
-                        )
-
-                        HorizontalDivider(color = CardBorderLight)
-
-                        // Sair da Conta
-                        DropdownMenuItem(
-                            text = {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        Icons.AutoMirrored.Filled.ExitToApp,
-                                        contentDescription = null,
-                                        tint = StatusError,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Text("Sair da Conta", color = StatusError)
-                                }
-                            },
-                            onClick = {
-                                showMenu = false
-                                onLogout()
-                            }
-                        )
-                    }
-                }
-            )
-        },
-        bottomBar = {
-            NavigationBar(
-                containerColor = Color.White,
-                contentColor = TextBlack
-            ) {
-                listOf(
-                    SuperAdminNavItem.Dashboard,
-                    SuperAdminNavItem.Transportadoras,
-                    SuperAdminNavItem.Relatorios,
-                    SuperAdminNavItem.Usuarios
-                ).forEach { item ->
-                    val showBadge = item == SuperAdminNavItem.Transportadoras && transportadorasPendentesCount > 0
-                    NavigationBarItem(
-                        icon = {
-                            Box {
-                                Icon(item.icon, contentDescription = item.label, modifier = Modifier.size(24.dp))
-                                if (showBadge) {
-                                    Badge(
-                                        modifier = Modifier.align(Alignment.TopEnd).offset(x = 8.dp, y = (-4).dp),
-                                        containerColor = NeonOrange,
-                                        contentColor = Color.White
-                                    ) {
-                                        Text(
-                                            text = transportadorasPendentesCount.toString().take(3),
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
-                                    }
-                                }
-                            }
-                        },
-                        label = {
-                            Text(
-                                text = item.shortLabel,
-                                maxLines = 1,
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                        },
-                        selected = currentRoute == item.route,
-                        onClick = {
-                            navController.navigate(item.route) {
-                                popUpTo(navController.graph.startDestinationId) {
-                                    saveState = true
-                                }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = MeliBlue,
-                            selectedTextColor = MeliBlue,
-                            unselectedIconColor = TextGrayLightMode,
-                            unselectedTextColor = TextGrayLightMode,
-                            indicatorColor = MeliBlue.copy(alpha = 0.08f)
-                        )
+        val ouvinteBases = firestore.collection("bases")
+            .whereEqualTo("statusAprovacao", "pendente")
+            .addSnapshotListener { snap, e ->
+                if (e != null || snap == null) return@addSnapshotListener
+                if (primeiraBases) { primeiraBases = false; return@addSnapshotListener }
+                val novas = snap.documentChanges.filter { it.type == DocumentChange.Type.ADDED }
+                if (novas.isEmpty()) return@addSnapshotListener
+                novas.forEach { mudanca ->
+                    notificacoes.sendSuperAdminNovaBaseNotification(
+                        transportadoraNome = mudanca.document.getString("transportadora") ?: "Transportadora",
+                        baseNome = mudanca.document.getString("nome") ?: "Base"
                     )
                 }
+                basesVm.loadBases(forcar = true)
+            }
+
+        val ouvinteFeedbacks = firestore.collection("feedbacks")
+            .orderBy("data", Query.Direction.DESCENDING)
+            .limit(10)
+            .addSnapshotListener { snap, e ->
+                if (e != null || snap == null) return@addSnapshotListener
+                if (primeiraFeedbacks) { primeiraFeedbacks = false; return@addSnapshotListener }
+                val novos = snap.documentChanges.filter { it.type == DocumentChange.Type.ADDED }
+                if (novos.isEmpty()) return@addSnapshotListener
+                novos.forEach { mudanca ->
+                    notificacoes.sendSuperAdminNovoFeedbackNotification(
+                        adminNome = mudanca.document.getString("adminNome") ?: "Admin",
+                        baseNome = mudanca.document.getString("baseNome") ?: "Base",
+                        mensagem = mudanca.document.getString("mensagem") ?: ""
+                    )
+                }
+                feedbackVm.carregarTodosFeedbacks()
+            }
+
+        onDispose {
+            ouvinteBases.remove()
+            ouvinteFeedbacks.remove()
+        }
+    }
+
+    val comAviso = buildSet {
+        if (bases.any { it.statusAprovacao == "pendente" }) add(ROTA_TRANSPORTADORAS)
+        if (feedbacks.any { it.status == FeedbackStatus.NOVO }) add(ROTA_FEEDBACKS)
+    }
+
+    // Menu some ao rolar para baixo e volta ao rolar para cima
+    val rolagemMenu = remember { com.controleescalas.app.ui.components.OcultarMenuAoRolar() }
+    LaunchedEffect(rotaAtual, detalheId) { rolagemMenu.oculto = false }
+    val menuOculto = rolagemMenu.oculto
+
+    // Avisos das ações (aprovar, rejeitar...) num snackbar escuro acima do menu
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(mensagem, erro) {
+        val texto = erro ?: mensagem ?: return@LaunchedEffect
+        basesVm.clearMessages()
+        snackbar.showSnackbar(texto)
+    }
+
+    val espacoInferior = 84.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val emDetalhe = detalheId != null && baseDetalhe != null && rotaAtual == ROTA_TRANSPORTADORAS
+
+    Scaffold(
+        topBar = {
+            when {
+                emDetalhe -> AppTopBar(
+                    title = "Detalhes",
+                    navigationIcon = Icons.AutoMirrored.Filled.ArrowBack,
+                    onNavigationClick = { detalheId = null }
+                )
+                rotaAtual == ROTA_CONTA -> AppTopBar(title = "Minha conta")
+                else -> AppTopBar(title = "Super Admin")
+            }
+        },
+        bottomBar = {
+            if (!emDetalhe) {
+                MenuFlutuante(
+                    itens = ITENS_MENU,
+                    rotaAtual = rotaAtual,
+                    comAviso = comAviso,
+                    oculto = menuOculto,
+                    onSelecionar = { item ->
+                        detalheId = null
+                        navController.navigate(item.rota) {
+                            popUpTo(navController.graph.startDestinationId) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    }
+                )
+            }
+        },
+        snackbarHost = {
+            SnackbarHost(snackbar) { dados ->
+                Snackbar(
+                    snackbarData = dados,
+                    containerColor = TextBlack,
+                    contentColor = Color.White,
+                    modifier = Modifier.padding(bottom = if (emDetalhe) 0.dp else 72.dp)
+                )
             }
         },
         containerColor = Color.Transparent
-    ) { paddingValues ->
-        PremiumBackground(modifier = Modifier.fillMaxSize()) {
+    ) { padding ->
+        PremiumBackground(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = padding.calculateTopPadding()),
+            faixaAmarela = true
+        ) {
             NavHost(
                 navController = navController,
-                startDestination = SuperAdminNavItem.Dashboard.route,
-                modifier = Modifier.padding(paddingValues),
+                startDestination = ROTA_TRANSPORTADORAS,
+                modifier = Modifier.nestedScroll(rolagemMenu),
                 enterTransition = { fadeIn(tween(Duracao.Pequeno, easing = MovEaseOut)) },
                 exitTransition = { fadeOut(tween(Duracao.Press, easing = MovEaseOut)) },
                 popEnterTransition = { fadeIn(tween(Duracao.Pequeno, easing = MovEaseOut)) },
                 popExitTransition = { fadeOut(tween(Duracao.Press, easing = MovEaseOut)) }
             ) {
-                composable(SuperAdminNavItem.Dashboard.route) {
-                    SuperAdminDashboardScreen(
-                        superAdminId = superAdminId,
-                        onNavigateToTransportadoras = { filtro ->
-                            val route = if (filtro != null) {
-                                "${SuperAdminNavItem.Transportadoras.route}?status=$filtro"
-                            } else {
-                                SuperAdminNavItem.Transportadoras.route
-                            }
-                            navController.navigate(route)
-                        },
-                        onNavigateToUsuarios = {
-                            navController.navigate(SuperAdminNavItem.Usuarios.route)
-                        },
-                        onNavigateToRelatorios = { filtro ->
-                            val route = if (filtro != null) {
-                                "${SuperAdminNavItem.Relatorios.route}?tab=$filtro"
-                            } else {
-                                SuperAdminNavItem.Relatorios.route
-                            }
-                            navController.navigate(route)
-                        },
-                        onNavigateToFeedbacks = { navController.navigate("superadmin_feedbacks") },
-                        onNavigateToConfiguracoes = { navController.navigate("superadmin_configuracoes") }
-                    )
-                }
-                
-                composable(
-                    route = "${SuperAdminNavItem.Transportadoras.route}?status={status}",
-                    arguments = listOf(
-                        navArgument("status") {
-                            type = androidx.navigation.NavType.StringType
-                            nullable = true
-                            defaultValue = null
-                        }
-                    )
-                ) { backStackEntry ->
-                    var showDetalhes by remember { mutableStateOf<String?>(null) }
-                    val statusFilter = backStackEntry.arguments?.getString("status")
-                    
-                    if (showDetalhes != null) {
+                composable(ROTA_TRANSPORTADORAS) {
+                    val base = baseDetalhe
+                    if (detalheId != null && base != null) {
                         SuperAdminBaseDetalhesScreen(
-                            baseId = showDetalhes!!,
-                            superAdminId = superAdminId,
-                            onBack = { showDetalhes = null },
-                            onNavigateToBase = { baseId ->
-                                onNavigateToBase(baseId)
-                            }
+                            base = base,
+                            processando = processando == base.id,
+                            onEntrar = { onNavigateToBase(base.id) },
+                            onAprovar = { basesVm.aprovarBase(base.id, superAdminId) },
+                            onRejeitar = { basesVm.rejeitarBase(base.id, superAdminId) },
+                            onExcluir = { basesVm.deletarBase(base.id, superAdminId) },
+                            onEditar = { nome, transportadora ->
+                                basesVm.editarBase(base.id, nome, transportadora, superAdminId)
+                            },
+                            espacoInferior = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                         )
                     } else {
                         SuperAdminTransportadorasScreen(
-                            superAdminId = superAdminId,
-                            onNavigateToBase = { baseId ->
-                                onNavigateToBase(baseId)
-                            },
-                            onVerDetalhes = { baseId ->
-                                showDetalhes = baseId
-                            },
-                            initialStatusFilter = statusFilter
+                            bases = bases,
+                            carregando = carregandoBases,
+                            processando = processando,
+                            onAtualizar = { basesVm.loadBases(forcar = true) },
+                            onEntrar = onNavigateToBase,
+                            onVerDetalhes = { detalheId = it },
+                            onAprovar = { basesVm.aprovarBase(it.id, superAdminId) },
+                            onRejeitar = { basesVm.rejeitarBase(it.id, superAdminId) },
+                            espacoInferior = espacoInferior
                         )
                     }
                 }
-                
-                composable(
-                    route = "${SuperAdminNavItem.Relatorios.route}?tab={tab}",
-                    arguments = listOf(
-                        navArgument("tab") {
-                            type = androidx.navigation.NavType.StringType
-                            nullable = true
-                            defaultValue = null
-                        }
-                    )
-                ) { backStackEntry ->
-                    val tab = backStackEntry.arguments?.getString("tab")
-                    SuperAdminRelatoriosScreen(
-                        superAdminId = superAdminId,
-                        initialTab = when (tab) {
-                            "financeiro" -> "financeiro"
-                            "operacional" -> "operacional"
-                            else -> null
-                        }
-                    )
-                }
-                
-                composable(SuperAdminNavItem.Usuarios.route) {
-                    SuperAdminUsuariosScreen(superAdminId = superAdminId)
-                }
-                
-                // Rotas do menu superior (não aparecem na bottom bar)
-                composable("superadmin_configuracoes") {
-                    SistemaConfigScreen(
-                        superAdminId = superAdminId,
-                        onBack = { navController.popBackStack() },
-                        onNavigateToFeedbacks = {
-                            navController.navigate("superadmin_feedbacks")
-                        }
-                    )
-                }
-                
-                composable("superadmin_feedbacks") {
+
+                composable(ROTA_FEEDBACKS) {
                     SuperAdminFeedbackScreen(
                         superAdminId = superAdminId,
-                        onBack = { navController.popBackStack() }
+                        viewModel = feedbackVm,
+                        espacoInferior = espacoInferior
                     )
                 }
-                
-                composable("superadmin_conta") {
+
+                composable(ROTA_CONTA) {
                     SuperAdminContaScreen(
                         superAdminId = superAdminId,
-                        onBack = { navController.popBackStack() },
-                        onLogout = onLogout
-                    )
-                }
-                
-                composable("superadmin_historico") {
-                    SuperAdminHistoricoScreen(
-                        superAdminId = superAdminId,
-                        onBack = { navController.popBackStack() }
+                        onLogout = onLogout,
+                        espacoInferior = espacoInferior
                     )
                 }
             }

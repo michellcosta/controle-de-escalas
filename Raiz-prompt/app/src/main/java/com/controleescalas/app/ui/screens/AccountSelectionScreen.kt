@@ -1,6 +1,17 @@
 package com.controleescalas.app.ui.screens
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Warehouse
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
@@ -203,71 +214,105 @@ fun AccountSelectionScreen(
         }
     }
     
-    PremiumBackground {
-        Column(
+    val fecharFormulario = {
+        showLoginDialog = false
+        telefone = ""
+        pin = ""
+        loginViewModel.clearMessages()
+        confirmarPinDe = null
+    }
+    val entrar = {
+        if (telefone.isNotBlank() && pin.isNotBlank() && !isLoading) {
+            loginViewModel.login(telefone, pin)
+        }
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            com.controleescalas.app.ui.components.AppTopBar(
+                title = "Entrar",
+                navigationIcon = Icons.AutoMirrored.Filled.ArrowBack,
+                onNavigationClick = onBack
+            )
+        }
+    ) { paddingValues ->
+        PremiumBackground(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(24.dp)
+                .padding(top = paddingValues.calculateTopPadding()),
+            faixaAmarela = true
         ) {
-            // Header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.Default.ArrowBack, "Voltar", tint = MaterialTheme.colorScheme.onBackground)
-                }
-                
-                Text(
-                    text = "Selecione uma Conta",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    fontWeight = FontWeight.Bold
-                )
-                
-                Spacer(modifier = Modifier.width(48.dp)) // Balance
-            }
-            
-            Spacer(modifier = Modifier.height(24.dp))
-            
             if (groupedSessions.isEmpty()) {
-                // Nenhuma conta salva
-                AppCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                        modifier = Modifier.padding(32.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.AccountCircle,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(64.dp)
-                        )
-                        Text(
-                            "Nenhuma conta salva",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            "Faça login em uma transportadora para salvar seu acesso",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
-                        )
+                // Sem conta salva: o formulário já aparece na tela
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .imePadding()
+                        .navigationBarsPadding()
+                        .padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    AppCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Text(
+                                "Entre na sua conta",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = TextBlack
+                            )
+                            Text(
+                                "Use o telefone e o PIN que a sua base cadastrou para você.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextGrayLightMode
+                            )
+                            FormularioEntrar(
+                                telefone = telefone,
+                                onTelefone = { if (!isLoading) telefone = it },
+                                pin = pin,
+                                onPin = { if (!isLoading) pin = it },
+                                erro = error,
+                                carregando = isLoading,
+                                onEntrar = entrar
+                            )
+                        }
                     }
+                    Text(
+                        "Esqueceu o PIN? Peça para o administrador da sua base.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextGrayLightMode,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             } else {
-                // Lista de transportadoras com contas
                 LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = 16.dp, top = 8.dp, end = 16.dp,
+                        bottom = 24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    groupedSessions.forEach { (baseId, sessions) ->
+                    item {
+                        AppCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    "Escolha uma conta",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextBlack
+                                )
+                                Text(
+                                    "Contas que já entraram neste celular.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextGrayLightMode
+                                )
+                            }
+                        }
+                    }
+                    groupedSessions.forEach { (_, sessions) ->
                         item {
                             TransportadoraCard(
                                 baseName = sessions.first().baseName,
@@ -295,45 +340,41 @@ fun AccountSelectionScreen(
                             )
                         }
                     }
+                    item {
+                        OutlinedButton(
+                            onClick = { showLoginDialog = true },
+                            modifier = Modifier.fillMaxWidth().height(52.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MeliBlue),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MeliBlue)
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Entrar com outra conta", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                 }
             }
-            
-            Spacer(modifier = Modifier.height(16.dp))
-            
-            // Botão adicionar nova conta - agora abre o diálogo
-            AppButton(
-                text = "ADICIONAR NOVA CONTA",
-                onClick = { showLoginDialog = true },
-                modifier = Modifier.fillMaxWidth(),
-                icon = Icons.Default.Add
-            )
         }
     }
-    
-    // Diálogo de login
+
+    // Entrar com outra conta / confirmar PIN de conta antiga
     if (showLoginDialog) {
         AlertDialog(
-            onDismissRequest = { 
-                showLoginDialog = false
-                telefone = ""
-                pin = ""
-                loginViewModel.clearMessages()
-                confirmarPinDe = null
-            },
+            onDismissRequest = fecharFormulario,
             containerColor = Color.White,
+            shape = RoundedCornerShape(16.dp),
             title = {
                 Text(
-                    if (confirmarPinDe != null) "Confirme seu PIN" else "Adicionar Nova Conta",
+                    if (confirmarPinDe != null) "Confirme seu PIN" else "Entrar com outra conta",
                     color = TextBlack,
                     fontWeight = FontWeight.Bold
                 )
             },
             text = {
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
                 ) {
                     confirmarPinDe?.let { nome ->
                         Text(
@@ -342,69 +383,21 @@ fun AccountSelectionScreen(
                             style = MaterialTheme.typography.bodyMedium
                         )
                     }
-                    CustomTextField(
-                        value = telefone,
-                        onValueChange = { if (!isLoading) telefone = it },
-                        label = "Telefone",
-                        leadingIcon = Icons.Default.Phone,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone)
+                    FormularioEntrar(
+                        telefone = telefone,
+                        onTelefone = { if (!isLoading) telefone = it },
+                        pin = pin,
+                        onPin = { if (!isLoading) pin = it },
+                        erro = error,
+                        carregando = isLoading,
+                        onEntrar = entrar,
+                        telefoneTravado = confirmarPinDe != null
                     )
-                    
-                    CustomTextField(
-                        value = pin,
-                        onValueChange = { if (!isLoading) pin = it },
-                        label = "PIN (Senha)",
-                        leadingIcon = Icons.Default.Lock,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword)
-                    )
-                    
-                    if (error != null) {
-                        Text(
-                            text = error!!,
-                            color = Color(0xFFEF4444),
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                    
-                    if (isLoading) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            CircularProgressIndicator(
-                                color = MeliBlue,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
-                    }
                 }
             },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (telefone.isNotBlank() && pin.isNotBlank()) {
-                            loginViewModel.login(telefone, pin)
-                        }
-                    },
-                    enabled = !isLoading && telefone.isNotBlank() && pin.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MeliBlue,
-                        contentColor = Color.White
-                    )
-                ) {
-                    Text("ENTRAR", fontWeight = FontWeight.Bold)
-                }
-            },
+            confirmButton = {},
             dismissButton = {
-                TextButton(
-                    onClick = { 
-                        showLoginDialog = false
-                        telefone = ""
-                        pin = ""
-                        loginViewModel.clearMessages()
-                        confirmarPinDe = null
-                    }
-                ) {
+                TextButton(onClick = fecharFormulario) {
                     Text("Cancelar", color = TextGrayLightMode)
                 }
             }
@@ -412,7 +405,67 @@ fun AccountSelectionScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** Telefone + PIN + erro + botão Entrar (usado na tela e no diálogo). */
+@Composable
+private fun FormularioEntrar(
+    telefone: String,
+    onTelefone: (String) -> Unit,
+    pin: String,
+    onPin: (String) -> Unit,
+    erro: String?,
+    carregando: Boolean,
+    onEntrar: () -> Unit,
+    telefoneTravado: Boolean = false
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        com.controleescalas.app.ui.components.CampoTelefone(
+            value = telefone,
+            onValueChange = onTelefone,
+            enabled = !carregando && !telefoneTravado
+        )
+        com.controleescalas.app.ui.components.CampoPin(
+            value = pin,
+            onValueChange = onPin,
+            enabled = !carregando,
+            onDone = onEntrar
+        )
+        if (erro != null) {
+            Surface(
+                color = StatusError.copy(alpha = 0.08f),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.ErrorOutline, null, tint = StatusError, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(erro, style = MaterialTheme.typography.bodySmall, color = StatusError)
+                }
+            }
+        }
+        AppButton(
+            text = "Entrar",
+            onClick = onEntrar,
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+            enabled = telefone.isNotBlank() && pin.isNotBlank() && !carregando,
+            isLoading = carregando
+        )
+    }
+}
+
+private fun rotuloPapel(papel: String): String = when (papel.lowercase()) {
+    "admin" -> "Admin"
+    "auxiliar" -> "Auxiliar"
+    "superadmin" -> "Superadmin"
+    else -> "Motorista"
+}
+
+private fun corPapel(papel: String): Color = when (papel.lowercase()) {
+    "admin", "superadmin" -> MeliBlue
+    "auxiliar" -> StatusAmber
+    else -> NeonGreen
+}
+
+/** Uma base com as contas salvas dela, sempre abertas (antes ficavam recolhidas). */
 @Composable
 fun TransportadoraCard(
     baseName: String,
@@ -420,214 +473,131 @@ fun TransportadoraCard(
     onAccountClick: (SavedSession) -> Unit,
     onRemoveAccount: (SavedSession) -> Unit
 ) {
-    var expanded by remember { mutableStateOf(false) }
-    
-    AppCard(modifier = Modifier.fillMaxWidth()) {
-        Column {
-            // Header da transportadora
-            Surface(
-                onClick = { expanded = !expanded },
-                color = Color.Transparent
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            Icons.Default.Home,
-                            contentDescription = null,
-                            tint = MeliBlue,
-                            modifier = Modifier.size(32.dp)
-                        )
-                        Column {
-                            Text(
-                                baseName,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                "${accounts.size} conta(s)",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    
-                    Icon(
-                        if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                        contentDescription = if (expanded) "Recolher" else "Expandir",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(start = 4.dp)
+        ) {
+            Icon(Icons.Default.Warehouse, null, tint = TextGrayLightMode, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                baseName,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = TextGrayLightMode
+            )
+        }
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = Color.White,
+            shadowElevation = 2.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column {
+                accounts.forEachIndexed { i, account ->
+                    if (i > 0) HorizontalDivider(color = CardBorderLight, modifier = Modifier.padding(start = 72.dp))
+                    AccountRowCard(
+                        account = account,
+                        onClick = { onAccountClick(account) },
+                        onRemove = { onRemoveAccount(account) }
                     )
-                }
-            }
-            
-            // Lista de contas (expansível)
-            if (expanded) {
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
-                
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(16.dp)
-                ) {
-                    accounts.forEach { account ->
-                        AccountRowCard(
-                            account = account,
-                            onClick = { onAccountClick(account) },
-                            onRemove = { onRemoveAccount(account) }
-                        )
-                    }
                 }
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AccountRowCard(
     account: SavedSession,
     onClick: () -> Unit,
     onRemove: () -> Unit
 ) {
-    val dateFormat = remember { SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()) }
-    val lastAccess = remember(account.lastAccessTimestamp) {
-        dateFormat.format(Date(account.lastAccessTimestamp))
+    val ultimoAcesso = remember(account.lastAccessTimestamp) {
+        SimpleDateFormat("dd/MM 'às' HH:mm", Locale.forLanguageTag("pt-BR"))
+            .format(Date(account.lastAccessTimestamp))
     }
-    
+    val iniciais = remember(account.userName) {
+        account.userName.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.let { p ->
+            when {
+                p.size >= 2 -> "${p.first().first()}${p.last().first()}"
+                p.size == 1 -> p.first().take(1)
+                else -> "?"
+            }
+        }.uppercase()
+    }
+    val cor = corPapel(account.userRole)
     var showDeleteDialog by remember { mutableStateOf(false) }
-    
-    Card(
-        onClick = onClick,
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant
-        ),
-        modifier = Modifier.fillMaxWidth()
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 4.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        Box(
+            modifier = Modifier.size(44.dp).clip(CircleShape).background(MeliYellow),
+            contentAlignment = Alignment.Center
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f)
-            ) {
-                Icon(
-                    Icons.Default.Person,
-                    contentDescription = null,
-                    tint = when (account.userRole) {
-                        "admin" -> NeonPurple
-                        "auxiliar" -> NeonBlue
-                        else -> NeonGreen
-                    },
-                    modifier = Modifier.size(28.dp)
-                )
-                
-                Column {
-                    Text(
-                        account.userName,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            color = when (account.userRole) {
-                                "admin" -> NeonPurple.copy(alpha = 0.2f)
-                                "auxiliar" -> NeonBlue.copy(alpha = 0.2f)
-                                else -> NeonGreen.copy(alpha = 0.2f)
-                            },
-                            shape = MaterialTheme.shapes.small
-                        ) {
-                            Text(
-                                text = account.userRole.uppercase(),
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                color = when (account.userRole) {
-                                    "admin" -> NeonPurple
-                                    "auxiliar" -> NeonBlue
-                                    else -> NeonGreen
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Text(
-                            "• $lastAccess",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontSize = 10.sp
-                        )
-                    }
-                }
-            }
-            
-            IconButton(
-                onClick = { showDeleteDialog = true },
-                modifier = Modifier.size(32.dp)
-            ) {
-                Icon(
-                    Icons.Default.Delete,
-                    contentDescription = "Remover",
-                    tint = Color(0xFFEF4444),
-                    modifier = Modifier.size(20.dp)
-                )
-            }
+            Text(iniciais, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = TextBlack)
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                account.userName,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = TextBlack,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                rotuloPapel(account.userRole),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = cor,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(cor.copy(alpha = 0.12f))
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Último acesso em $ultimoAcesso",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextGrayLightMode,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        IconButton(onClick = { showDeleteDialog = true }) {
+            Icon(Icons.Default.DeleteOutline, contentDescription = "Remover conta", tint = TextGrayLightMode)
         }
     }
-    
-    // Dialog de confirmação de remoção
+
     if (showDeleteDialog) {
         AlertDialog(
             onDismissRequest = { showDeleteDialog = false },
             containerColor = Color.White,
-            title = {
-                Text("Remover Conta", color = TextBlack, fontWeight = FontWeight.Bold)
-            },
+            shape = RoundedCornerShape(16.dp),
+            title = { Text("Remover conta?", color = TextBlack, fontWeight = FontWeight.Bold) },
             text = {
                 Text(
-                    "Deseja remover esta conta salva? Você precisará fazer login novamente para acessá-la.",
+                    "${account.userName} sai da lista deste celular. Para entrar de novo, vai precisar do telefone e do PIN.",
                     color = TextGrayLightMode
                 )
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        onRemove()
-                        showDeleteDialog = false
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFFEF4444),
-                        contentColor = Color.White
-                    )
-                ) {
-                    Text("Remover", fontWeight = FontWeight.Bold)
-                }
+                TextButton(onClick = {
+                    onRemove()
+                    showDeleteDialog = false
+                }) { Text("Remover", color = StatusError, fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteDialog = false }) {
-                    Text("Cancelar", color = TextGrayLightMode)
-                }
+                TextButton(onClick = { showDeleteDialog = false }) { Text("Cancelar", color = MeliBlue) }
             }
         )
     }
 }
-

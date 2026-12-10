@@ -163,7 +163,9 @@ class QuinzenaViewModel : ViewModel() {
         baseId: String,
         motoristaId: String,
         motoristaNome: String,
-        data: String  // formato: "dd/MM/yyyy"
+        data: String,  // formato: "dd/MM/yyyy"
+        turno: String? = null,  // turno concluído; cada turno diferente no mesmo dia soma 1
+        manual: Boolean = false  // admin tocando no calendário: soma sem checar turno
     ) {
         try {
             println("📊 QuinzenaViewModel.incrementarDiaTrabalhado: Iniciando")
@@ -194,8 +196,8 @@ class QuinzenaViewModel : ViewModel() {
             // sem transação — dois escritores simultâneos (admin marca concluído
             // enquanto o motorista confirma) perdiam um incremento. E o MESMO dia
             // marcado duas vezes contava 2 dias trabalhados (dado que alimenta
-            // pagamento). Agora: transação + datas distintas (mesmo dia nunca
-            // conta duas vezes).
+            // pagamento). Agora: transação + uma contagem por TURNO (o mesmo
+            // turno nunca conta duas vezes; turnos diferentes no dia somam).
             val isPrimeiraQuinzena = dia <= 15
 
             val quinzenaAtualizada = firestore.runTransaction { tx ->
@@ -219,39 +221,34 @@ class QuinzenaViewModel : ViewModel() {
                     )
                 }
 
-                if (isPrimeiraQuinzena) {
-                    val novasDatas = (quinzena.primeiraQuinzena.datas + data).distinct()
-                    if (novasDatas.size == quinzena.primeiraQuinzena.datas.size) {
-                        println("ℹ️ QuinzenaViewModel: dia $data já estava contado — nada a somar")
-                        return@runTransaction quinzena
-                    }
-                    println("✅ QuinzenaViewModel: Adicionando data $data à primeira quinzena")
-                    val nova = quinzena.copy(
-                        primeiraQuinzena = QuinzenaDetalhes(
-                            diasTrabalhados = novasDatas.size,
-                            datas = novasDatas
-                        ),
-                        atualizadoEm = System.currentTimeMillis()
-                    )
-                    println("   Novo total: ${nova.primeiraQuinzena.diasTrabalhados} dias trabalhados")
-                    nova
-                } else {
-                    val novasDatas = (quinzena.segundaQuinzena.datas + data).distinct()
-                    if (novasDatas.size == quinzena.segundaQuinzena.datas.size) {
-                        println("ℹ️ QuinzenaViewModel: dia $data já estava contado — nada a somar")
-                        return@runTransaction quinzena
-                    }
-                    println("✅ QuinzenaViewModel: Adicionando data $data à segunda quinzena")
-                    val nova = quinzena.copy(
-                        segundaQuinzena = QuinzenaDetalhes(
-                            diasTrabalhados = novasDatas.size,
-                            datas = novasDatas
-                        ),
-                        atualizadoEm = System.currentTimeMillis()
-                    )
-                    println("   Novo total: ${nova.segundaQuinzena.diasTrabalhados} dias trabalhados")
-                    nova
-                }.also { tx.set(docRef, it) }
+                // Motorista pode trabalhar mais de um turno no dia (ex.: AM0, AM1 e PM1):
+                // cada turno conta 1. O MESMO turno concluído duas vezes (admin e
+                // motorista ao mesmo tempo, clique repetido) continua contando só 1.
+                val det = if (isPrimeiraQuinzena) quinzena.primeiraQuinzena else quinzena.segundaQuinzena
+                val turnoLimpo = turno?.trim()?.uppercase().orEmpty()
+                val chave = if (manual) null else "$data|${turnoLimpo.ifBlank { "?" }}"
+                val jaContado = when {
+                    chave == null -> false
+                    chave in det.registros -> true
+                    // Sem turno conhecido: comportamento antigo, um por dia
+                    turnoLimpo.isBlank() && data in det.datas -> true
+                    else -> false
+                }
+                if (jaContado) {
+                    println("ℹ️ QuinzenaViewModel: $chave já estava contado — nada a somar")
+                    return@runTransaction quinzena
+                }
+                val novasDatas = det.datas + data
+                val novoDet = QuinzenaDetalhes(
+                    diasTrabalhados = novasDatas.size,
+                    datas = novasDatas,
+                    registros = if (chave != null) det.registros + chave else det.registros
+                )
+                println("✅ QuinzenaViewModel: somando $data (turno=${turnoLimpo.ifBlank { "-" }}, manual=$manual)")
+                (if (isPrimeiraQuinzena) quinzena.copy(primeiraQuinzena = novoDet)
+                 else quinzena.copy(segundaQuinzena = novoDet))
+                    .copy(atualizadoEm = System.currentTimeMillis())
+                    .also { tx.set(docRef, it) }
             }.await()
 
             println("✅ QuinzenaViewModel: Quinzena salva com sucesso (transação)!")
@@ -274,7 +271,7 @@ class QuinzenaViewModel : ViewModel() {
     
     /**
      * Remove todos os dias trabalhados de uma data específica
-     * Chamado quando o admin clica 3 vezes no mesmo dia
+     * Chamado quando o admin toca de novo num dia já com 3 turnos
      */
     suspend fun removerDiaTrabalhado(
         baseId: String,
@@ -328,7 +325,8 @@ class QuinzenaViewModel : ViewModel() {
                     val nova = quinzena.copy(
                         primeiraQuinzena = QuinzenaDetalhes(
                             diasTrabalhados = datasFiltradas.size,
-                            datas = datasFiltradas
+                            datas = datasFiltradas,
+                            registros = quinzena.primeiraQuinzena.registros.filterNot { it.startsWith("$data|") }
                         ),
                         atualizadoEm = System.currentTimeMillis()
                     )
@@ -341,7 +339,8 @@ class QuinzenaViewModel : ViewModel() {
                     val nova = quinzena.copy(
                         segundaQuinzena = QuinzenaDetalhes(
                             diasTrabalhados = datasFiltradas.size,
-                            datas = datasFiltradas
+                            datas = datasFiltradas,
+                            registros = quinzena.segundaQuinzena.registros.filterNot { it.startsWith("$data|") }
                         ),
                         atualizadoEm = System.currentTimeMillis()
                     )

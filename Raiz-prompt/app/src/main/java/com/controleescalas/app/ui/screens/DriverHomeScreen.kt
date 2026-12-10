@@ -493,7 +493,7 @@ fun AtalhosMotorista(
     ) {
         AtalhoRedondo(Icons.Default.CalendarMonth, "Quinzena", onQuinzena)
         AtalhoRedondo(Icons.Default.Inventory2, "Devolução", onDevolucao)
-        AtalhoRedondo(Icons.Default.QrCode2, "Identificação", onIdentificacao)
+        // Identificação oculta por enquanto: não está em uso
     }
 }
 
@@ -542,7 +542,7 @@ fun ResumoQuinzenaCard(
                     Text("$dias", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = TextBlack)
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        if (dias == 1) "dia trabalhado" else "dias trabalhados",
+                        if (dias == 1) "turno trabalhado" else "turnos trabalhados",
                         style = MaterialTheme.typography.bodyLarge,
                         color = TextBlack,
                         modifier = Modifier.padding(bottom = 4.dp)

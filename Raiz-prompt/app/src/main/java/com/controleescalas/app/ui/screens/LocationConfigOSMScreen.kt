@@ -27,6 +27,9 @@ import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.foundation.shape.CircleShape
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import com.controleescalas.app.data.models.GeoPonto
@@ -53,6 +56,7 @@ fun LocationConfigOSMScreen(
     var mapView by remember { mutableStateOf<MapView?>(null) }
     // Estado para armazenar localização do usuário
     var userLocation by remember { mutableStateOf<GeoPoint?>(null) }
+    var centralizouNoGalpao by remember { mutableStateOf(false) }
     
     // Configurar OSMDroid
     LaunchedEffect(Unit) {
@@ -67,8 +71,9 @@ fun LocationConfigOSMScreen(
         val granted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
                       permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (granted) {
-            getCurrentLocationAndCenter(context, fusedLocationClient, mapView) { location ->
+            getCurrentLocationAndCenter(context, fusedLocationClient, null) { location ->
                 userLocation = location
+                if (!centralizouNoGalpao) mapView?.controller?.apply { setCenter(location); setZoom(17.0) }
             }
         }
     }
@@ -87,18 +92,35 @@ fun LocationConfigOSMScreen(
             )
         } else {
             // Pegar localização automaticamente ao abrir o mapa
-            getCurrentLocationAndCenter(context, fusedLocationClient, mapView) { location ->
+            getCurrentLocationAndCenter(context, fusedLocationClient, null) { location ->
                 userLocation = location
+                if (!centralizouNoGalpao) mapView?.controller?.apply { setCenter(location); setZoom(17.0) }
             }
         }
     }
     
+    // O mapa nasce antes da config chegar: quando o galpão salvo carregar,
+    // centraliza nele (se o GPS ainda não tiver centralizado no usuário)
+    LaunchedEffect(galpaoState.lat, galpaoState.pontos, mapView) {
+        val mapa = mapView ?: return@LaunchedEffect
+        if (centralizouNoGalpao) return@LaunchedEffect
+        val alvo = galpaoState.pontos.takeIf { it.isNotEmpty() }?.let { pts ->
+            GeoPoint(pts.map { it.lat }.average(), pts.map { it.lng }.average())
+        } ?: galpaoState.lat.takeIf { it != 0.0 }?.let { GeoPoint(it, galpaoState.lng) }
+        if (alvo != null) {
+            mapa.controller.setZoom(17.0)
+            mapa.controller.setCenter(alvo)
+            centralizouNoGalpao = true
+        }
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             AppTopBar(
-                title = "Configurar Localização",
-                navigationIcon = Icons.Default.ArrowBack,
+                title = "Local do galpão",
+                subtitle = "Toque no mapa para marcar os cantos",
+                navigationIcon = Icons.AutoMirrored.Filled.ArrowBack,
                 onNavigationClick = onVoltar
             )
         }
@@ -186,7 +208,7 @@ fun LocationConfigOSMScreen(
                         centroLng = galpaoState.lng,
                         raio = galpaoState.raioM,
                         ativo = selectedMode == "galpao",
-                        fillRgb = Triple(16, 185, 129)
+                        fillRgb = Triple(0, 166, 80)
                     )
 
                     estacionamentoState?.let { est ->
@@ -236,36 +258,42 @@ fun LocationConfigOSMScreen(
                     modifier = Modifier.padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    val chipColors = FilterChipDefaults.filterChipColors(
-                        containerColor = LightSurfaceVariant,
-                        selectedContainerColor = MeliBlue,
-                        labelColor = TextGrayLightMode,
-                        selectedLabelColor = Color.White
-                    )
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = LightSurfaceVariant,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        FilterChip(
-                            selected = selectedMode == "galpao",
-                            onClick = { selectedMode = "galpao" },
-                            modifier = Modifier.weight(1f),
-                            label = { Text("Galpão", style = MaterialTheme.typography.labelMedium) },
-                            leadingIcon = {
-                                Icon(Icons.Default.LocationOn, contentDescription = null, modifier = Modifier.size(18.dp))
-                            },
-                            colors = chipColors
-                        )
-                        FilterChip(
-                            selected = selectedMode == "estacionamento",
-                            onClick = { selectedMode = "estacionamento" },
-                            modifier = Modifier.weight(1f),
-                            label = { Text("Estacionamento", style = MaterialTheme.typography.labelMedium) },
-                            leadingIcon = {
-                                Icon(Icons.Default.LocalParking, contentDescription = null, modifier = Modifier.size(18.dp))
-                            },
-                            colors = chipColors
-                        )
+                        Row(modifier = Modifier.padding(4.dp)) {
+                            listOf(
+                                Triple("galpao", "Galpão", Icons.Default.Warehouse),
+                                Triple("estacionamento", "Estacionamento", Icons.Default.LocalParking)
+                            ).forEach { (modo, rotulo, icone) ->
+                                val sel = selectedMode == modo
+                                Surface(
+                                    onClick = { selectedMode = modo },
+                                    shape = RoundedCornerShape(50),
+                                    color = if (sel) Color.White else Color.Transparent,
+                                    shadowElevation = if (sel) 1.dp else 0.dp,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(vertical = 8.dp)
+                                    ) {
+                                        Icon(icone, contentDescription = null, tint = if (sel) MeliBlue else TextGrayLightMode, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            rotulo,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = if (sel) MeliBlue else TextBlack,
+                                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     val pontosAtivos = if (selectedMode == "galpao") {
@@ -273,11 +301,6 @@ fun LocationConfigOSMScreen(
                     } else {
                         estacionamentoState?.pontos.orEmpty()
                     }
-                    Text(
-                        if (selectedMode == "galpao") "Desenhar galpão" else "Desenhar estacionamento",
-                        color = TextBlack,
-                        fontWeight = FontWeight.Bold
-                    )
                     Text(
                         when {
                             pontosAtivos.size >= 3 -> "Área pronta. Toque para incluir outro canto ou salve."
@@ -287,19 +310,25 @@ fun LocationConfigOSMScreen(
                         color = TextGrayLightMode,
                         style = MaterialTheme.typography.bodySmall
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         TextButton(
                             onClick = { viewModel.desfazerPonto(selectedMode) },
-                            enabled = pontosAtivos.isNotEmpty()
+                            enabled = pontosAtivos.isNotEmpty(),
+                            colors = ButtonDefaults.textButtonColors(contentColor = MeliBlue)
                         ) {
+                            Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
                             Text("Desfazer")
                         }
                         TextButton(
+                            colors = ButtonDefaults.textButtonColors(contentColor = StatusError),
                             onClick = { viewModel.limparArea(selectedMode) },
                             enabled = pontosAtivos.isNotEmpty() ||
                                 (selectedMode == "galpao" && galpaoState.lat != 0.0) ||
                                 (selectedMode == "estacionamento" && (estacionamentoState?.lat ?: 0.0) != 0.0)
                         ) {
+                            Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
                             Text("Limpar")
                         }
                     }
@@ -315,11 +344,13 @@ fun LocationConfigOSMScreen(
                 },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = 90.dp),
+                    .navigationBarsPadding()
+                    .padding(end = 16.dp, bottom = 88.dp),
+                shape = CircleShape,
                 containerColor = Color.White,
                 contentColor = MeliBlue
             ) {
-                Icon(Icons.Default.LocationOn, contentDescription = "Minha Localização")
+                Icon(Icons.Default.MyLocation, contentDescription = "Minha localização")
             }
             
             val pontosParaSalvar = if (selectedMode == "galpao") {
@@ -337,8 +368,11 @@ fun LocationConfigOSMScreen(
                 },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
                     .padding(16.dp)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .height(52.dp),
+                shape = RoundedCornerShape(50),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MeliBlue,
                     contentColor = Color.White
@@ -347,7 +381,7 @@ fun LocationConfigOSMScreen(
             ) {
                 Icon(Icons.Default.Check, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Salvar ${if (selectedMode == "galpao") "Galpão" else "Estacionamento"}", fontWeight = FontWeight.Bold)
+                Text("Salvar ${if (selectedMode == "galpao") "galpão" else "estacionamento"}", fontWeight = FontWeight.Bold)
             }
             
             // Loading
@@ -363,8 +397,9 @@ fun LocationConfigOSMScreen(
                 Snackbar(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = 80.dp),
-                    containerColor = MeliBlue,
+                        .navigationBarsPadding()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 80.dp),
+                    containerColor = TextBlack,
                     contentColor = Color.White
                 ) {
                     Text(msg)

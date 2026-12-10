@@ -30,6 +30,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.scale
@@ -54,7 +59,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.controleescalas.app.ui.components.DisponibilidadeCard
+import com.controleescalas.app.ui.components.DisponibilidadePainel
 import com.controleescalas.app.ui.components.AppCard
 import com.controleescalas.app.ui.components.AppButton
 import com.controleescalas.app.ui.components.SectionHeader
@@ -107,6 +112,28 @@ fun DriverAppScaffold(
         || currentRoute == "driver_devolucao_historico"
         || currentRoute?.startsWith("driver_devolucao_detalhes") == true
     val isSubtela = nestedComTopoProprio || currentRoute == "driver_quinzena"
+
+    // Disponibilidade compartilhada entre a aba e o aviso do menu
+    val disponibilidadeViewModel: DisponibilidadeViewModel = viewModel()
+    val minhaDisponibilidadeMenu by disponibilidadeViewModel.minhaDisponibilidade.collectAsState()
+    val turnosDaBaseMenu by disponibilidadeViewModel.turnosDaBase.collectAsState()
+    val statusMenu by viewModel.statusInfo.collectAsState()
+    val comAviso = buildSet {
+        // Turno de amanhã ainda sem resposta
+        if (turnosDaBaseMenu.isNotEmpty() &&
+            turnosDaBaseMenu.any { minhaDisponibilidadeMenu?.estadoNoTurno(it) == null }
+        ) add(DriverNavItem.Availability.route)
+        // Chamado (vaga ou estacionamento) e ainda não confirmou
+        val estadoMenu = statusMenu?.estado
+        if ((estadoMenu == "CARREGANDO" || estadoMenu == "IR_ESTACIONAMENTO") && statusMenu?.confirmadoEm == null)
+            add(DriverNavItem.Home.route)
+    }
+
+    // Menu some ao rolar para baixo e volta ao rolar para cima
+    // (só quando a tela realmente rola: em tela curta o menu nunca some)
+    val rolagemMenu = remember { com.controleescalas.app.ui.components.OcultarMenuAoRolar() }
+    LaunchedEffect(currentRoute) { rolagemMenu.oculto = false }
+    val menuOculto = rolagemMenu.oculto
     
     // Permissões centralizadas na MainActivity - carregar dados diretamente
     LaunchedEffect(motoristaId, baseId) {
@@ -115,6 +142,8 @@ fun DriverAppScaffold(
         viewModel.observeEscalaMotorista(motoristaId, baseId)
         viewModel.observeStatusMotorista(motoristaId, baseId)
         viewModel.loadDriverData(motoristaId, baseId)
+        disponibilidadeViewModel.carregarTurnosDaBase(baseId)
+        disponibilidadeViewModel.carregarMinhaDisponibilidade(baseId, motoristaId)
     }
     
     DisposableEffect(motoristaNome) {
@@ -126,7 +155,7 @@ fun DriverAppScaffold(
         topBar = {
             if (!nestedComTopoProprio) {
                 when (currentRoute) {
-                    DriverNavItem.Config.route -> AppTopBar(title = "Configurações")
+                    DriverNavItem.Config.route -> AppTopBar(title = "Perfil")
                     DriverNavItem.Availability.route -> AppTopBar(title = "Disponibilidade")
                     "driver_quinzena" -> AppTopBar(
                         title = "Quinzena",
@@ -142,7 +171,11 @@ fun DriverAppScaffold(
         },
         bottomBar = {
             if (!isSubtela) {
-                DriverBottomNavigationBar(navController = navController)
+                DriverBottomNavigationBar(
+                    navController = navController,
+                    comAviso = comAviso,
+                    oculto = menuOculto
+                )
             }
         },
         containerColor = Color.Transparent
@@ -150,7 +183,9 @@ fun DriverAppScaffold(
         NavHost(
             navController = navController,
             startDestination = DriverNavItem.Home.route,
-            modifier = Modifier.padding(top = paddingValues.calculateTopPadding()),
+            modifier = Modifier
+                .padding(top = if (nestedComTopoProprio) 0.dp else paddingValues.calculateTopPadding())
+                .nestedScroll(rolagemMenu), // telas com topo próprio já tratam a barra de status
             enterTransition = { fadeIn(tween(Duracao.Pequeno, easing = MovEaseOut)) },
             exitTransition = { fadeOut(tween(Duracao.Press, easing = MovEaseOut)) },
             popEnterTransition = { fadeIn(tween(Duracao.Pequeno, easing = MovEaseOut)) },
@@ -174,7 +209,6 @@ fun DriverAppScaffold(
             }
             
             composable(DriverNavItem.Availability.route) {
-                val disponibilidadeViewModel: DisponibilidadeViewModel = viewModel()
                 DriverAvailabilityScreen(
                     baseId = baseId,
                     motoristaId = motoristaId,
@@ -207,7 +241,8 @@ fun DriverAppScaffold(
                     onLogout = {
                         viewModel.pararMonitoramentoAoSair()
                         onLogout()
-                    }
+                    },
+                    motoristaNome = motoristaNome
                 )
                 
                 // Diálogos
@@ -320,133 +355,52 @@ sealed class DriverNavItem(
     object Home : DriverNavItem(
         route = "driver_home",
         icon = Icons.Default.Home,
-        label = "Operação"
+        label = "Início"
     )
-    
+
     object Availability : DriverNavItem(
         route = "driver_availability",
-        icon = Icons.Default.DateRange,
+        icon = Icons.Default.EventAvailable, // calendário com ✓ (Quinzena usa o calendário comum)
         label = "Disponibilidade"
     )
-    
+
     object Config : DriverNavItem(
         route = "driver_config",
-        icon = Icons.Default.Settings,
-        label = "Configuração"
+        icon = Icons.Default.Person,
+        label = "Perfil"
     )
 }
 
 /**
- * Barra de navegação inferior para motoristas
+ * Menu flutuante do motorista: pílula amarela que desliza até a aba tocada,
+ * bolinha vermelha nas abas com pendência e barra que some ao rolar para baixo.
+ *
+ * @param comAviso rotas que mostram a bolinha de pendência
+ * @param oculto quando true, a barra desce para fora da tela (sem mudar o layout)
  */
 @Composable
-fun DriverBottomNavigationBar(navController: NavHostController) {
-    val items = listOf(
-        DriverNavItem.Home,
-        DriverNavItem.Availability,
-        DriverNavItem.Config
-    )
-
+fun DriverBottomNavigationBar(
+    navController: NavHostController,
+    comAviso: Set<String> = emptySet(),
+    oculto: Boolean = false
+) {
+    val itens = listOf(DriverNavItem.Home, DriverNavItem.Availability, DriverNavItem.Config)
+        .map { com.controleescalas.app.ui.components.ItemMenuFlutuante(it.route, it.icon, it.label) }
     val navBackStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = navBackStackEntry?.destination?.route
 
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .padding(top = 14.dp)
-            .navigationBarsPadding()
-            .padding(bottom = 16.dp),
-        contentAlignment = Alignment.BottomCenter
-    ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(64.dp),
-            shape = CircleShape,
-            color = Color.White,
-            border = BorderStroke(width = 0.5.dp, color = CardBorderLight),
-            shadowElevation = 4.dp
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 4.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                items.forEach { item ->
-                    val isSelected = currentRoute == item.route
-
-                    val animatedWeight by animateFloatAsState(
-                        targetValue = if (isSelected) 2.2f else 1f,
-                        animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy),
-                        label = "weight"
-                    )
-                    val animatedColor by animateColorAsState(
-                        targetValue = if (isSelected) TextBlack else TextGrayLightMode,
-                        label = "color"
-                    )
-                    val animatedScale by animateFloatAsState(
-                        targetValue = if (isSelected) 1.1f else 1.0f,
-                        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
-                        label = "scale"
-                    )
-
-                    Box(
-                        modifier = Modifier
-                            .weight(animatedWeight)
-                            .height(48.dp)
-                            .padding(horizontal = 2.dp)
-                            .clip(CircleShape)
-                            .background(
-                                color = if (isSelected) MeliYellow
-                                else Color.Transparent
-                            )
-                            .clickable {
-                                navController.navigate(item.route) {
-                                    popUpTo(navController.graph.startDestinationId) {
-                                        saveState = true
-                                    }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                            modifier = Modifier.padding(horizontal = 4.dp)
-                        ) {
-                            Icon(
-                                imageVector = item.icon,
-                                contentDescription = item.label,
-                                tint = animatedColor,
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .scale(animatedScale)
-                            )
-                            if (isSelected) {
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = item.label,
-                                    color = animatedColor,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        letterSpacing = 0.2.sp,
-                                        fontSize = 11.sp
-                                    ),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Visible
-                                )
-                            }
-                        }
-                    }
-                }
+    com.controleescalas.app.ui.components.MenuFlutuante(
+        itens = itens,
+        rotaAtual = navBackStackEntry?.destination?.route,
+        comAviso = comAviso,
+        oculto = oculto,
+        onSelecionar = { item ->
+            navController.navigate(item.rota) {
+                popUpTo(navController.graph.startDestinationId) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
             }
         }
-    }
+    )
 }
 
 /**
@@ -577,8 +531,22 @@ fun DriverAvailabilityScreen(
 ) {
     val disponibilidade by viewModel.disponibilidade.collectAsState()
     val message by viewModel.message.collectAsState()
+    val erro by viewModel.error.collectAsState()
     val minhaDisponibilidade by viewModel.minhaDisponibilidade.collectAsState()
     val turnosDaBase by viewModel.turnosDaBase.collectAsState()
+
+    // Sucesso não precisa de aviso: a própria linha do turno já muda na hora
+    // (pílula colorida + "Disponível"/"Não posso"). Só some com a mensagem.
+    LaunchedEffect(message) {
+        if (message != null && erro == null) viewModel.clearMessage()
+    }
+    // Erro ao salvar: a marcação volta ao que era, então avisa e some sozinho
+    LaunchedEffect(erro) {
+        if (erro != null) {
+            kotlinx.coroutines.delay(4000)
+            viewModel.clearMessage()
+        }
+    }
     
     LaunchedEffect(baseId, motoristaId) {
     
@@ -606,10 +574,10 @@ fun DriverAvailabilityScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 120.dp)
+                    .padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 84.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
             ) {
-                // Card de disponibilidade POR TURNO (sempre visível)
-                DisponibilidadeCard(
+                // Disponibilidade POR TURNO para amanhã
+                DisponibilidadePainel(
                     data = disponibilidade?.data ?: "",
                     turnos = turnosDaBase,
                     minhaResposta = minhaDisponibilidade,
@@ -620,14 +588,25 @@ fun DriverAvailabilityScreen(
             }
         }
         
-        // Snackbar para mensagens
-        message?.let { msg ->
+        // Aviso só de erro, escuro e discreto (estilo Mercado Livre), acima do menu flutuante
+        androidx.compose.animation.AnimatedVisibility(
+            visible = erro != null,
+            enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.slideInVertically { it / 2 },
+            exit = androidx.compose.animation.fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(
+                    bottom = 116.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+                    start = 16.dp,
+                    end = 16.dp
+                )
+        ) {
             Snackbar(
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 100.dp, start = 16.dp, end = 16.dp),
-                containerColor = MeliBlue,
-                contentColor = Color.White
+                containerColor = TextBlack,
+                contentColor = Color.White,
+                shape = RoundedCornerShape(12.dp)
             ) {
-                Text(msg)
+                Text("Não deu para salvar sua resposta. Confira a internet e tente de novo.")
             }
         }
     }
@@ -708,6 +687,17 @@ fun DriverQuinzenaScreen(
     
     // Detectar se é modo admin (editável)
     val isEditable = onBack != null
+
+    // Nome do motorista: o documento da quinzena pode não existir ainda no mês
+    // (sem turnos), então no modo admin busca no cadastro
+    var nomeCadastro by remember(motoristaId) { mutableStateOf<String?>(null) }
+    LaunchedEffect(baseId, motoristaId, isEditable) {
+        if (isEditable && motoristaId.isNotBlank()) {
+            nomeCadastro = com.controleescalas.app.data.repositories.MotoristaRepository()
+                .getMotoristaNome(motoristaId, baseId)
+        }
+    }
+    val nomeMotorista = minhaQuinzena?.motoristaNome?.takeIf { it.isNotBlank() } ?: nomeCadastro ?: ""
     
     // Coroutine scope para chamadas suspensas
     val coroutineScope = rememberCoroutineScope()
@@ -720,23 +710,24 @@ fun DriverQuinzenaScreen(
                     // Verificar quantas vezes o dia já está marcado
                     val vezesMarcado = datasTrabalhadas.count { it == data }
                     
-                    if (vezesMarcado >= 2) {
-                        // 3º clique (ou mais): remover todos os dias trabalhados daquele dia
+                    if (vezesMarcado >= 3) {
+                        // 4º toque: limpa o dia (até 3 turnos por dia)
                         println("🗑️ Removendo todos os dias trabalhados do dia $data (já estava marcado $vezesMarcado vezes)")
                         viewModel.removerDiaTrabalhado(
                             baseId = baseId,
                             motoristaId = motoristaId,
-                            motoristaNome = minhaQuinzena!!.motoristaNome,
+                            motoristaNome = nomeMotorista.ifBlank { minhaQuinzena!!.motoristaNome },
                             data = data
                         )
                     } else {
-                        // 1º ou 2º clique: adicionar mais um dia trabalhado
+                        // 1º a 3º toque: soma mais um turno trabalhado no dia
                         println("➕ Adicionando dia trabalhado no dia $data (já estava marcado $vezesMarcado vezes)")
                         viewModel.incrementarDiaTrabalhado(
                             baseId = baseId,
                             motoristaId = motoristaId,
-                            motoristaNome = minhaQuinzena!!.motoristaNome,
-                            data = data
+                            motoristaNome = nomeMotorista.ifBlank { minhaQuinzena!!.motoristaNome },
+                            data = data,
+                            manual = true
                         )
                     }
                     
@@ -775,121 +766,126 @@ fun DriverQuinzenaScreen(
     }
     
     // Conteúdo principal da tela
+    val nomeMesCompleto = remember(mesSelecionado) {
+        arrayOf(
+            "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
+            "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"
+        )[mesSelecionado]
+    }
+    val totalNoMes = datasTrabalhadas.count { data ->
+        data.endsWith("/" + (mesSelecionado + 1).toString().padStart(2, '0') + "/" + anoSelecionado)
+    }
     val screenContent = @Composable {
         Box(
             modifier = Modifier
                 .fillMaxSize()
         ) {
             PremiumBackground(modifier = Modifier.fillMaxSize()) {
-                if (isLoading) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(
-                            color = MeliBlue
-                        )
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(24.dp)
-                    ) {
-                        // Título do Mês com navegação
-                        item {
-                            AppCard {
+                // Desconta a barra de botões do Android: sem isso a legenda do fim
+                // ficava escondida atrás dela
+                val espacoBarraSistema = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 32.dp + espacoBarraSistema),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Mês + total, no estilo do saldo do Mercado Pago
+                    item {
+                        AppCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(12.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    // Botão anterior
-                                    IconButton(
-                                        onClick = { irParaMesAnterior() }
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.ArrowBack,
-                                            contentDescription = "Mês anterior",
-                                            tint = MeliBlue
-                                        )
+                                    IconButton(onClick = { irParaMesAnterior() }) {
+                                        Icon(Icons.Default.ChevronLeft, contentDescription = "Mês anterior", tint = MeliBlue)
                                     }
-
-                                    // Nome do mês e ano (compacto)
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally
-                                    ) {
-                                        Text(
-                                            text = nomeMes,
-                                            style = MaterialTheme.typography.titleLarge,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            text = anoSelecionado.toString(),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = TextGrayLightMode
-                                        )
+                                    Text(
+                                        "$nomeMesCompleto de $anoSelecionado",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = TextBlack,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(onClick = { irParaProximoMes() }) {
+                                        Icon(Icons.Default.ChevronRight, contentDescription = "Próximo mês", tint = MeliBlue)
                                     }
-
-                                    // Botão de informação e navegação
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        // Ícone de informação
-                                        IconButton(
-                                            onClick = { showInfoDialog = true }
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Info,
-                                                contentDescription = "Informações sobre a quinzena",
-                                                tint = MeliBlue
-                                            )
+                                }
+                                HorizontalDivider(color = CardBorderLight)
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Turnos trabalhados no mês", style = MaterialTheme.typography.bodyMedium, color = TextGrayLightMode)
+                                        Row(verticalAlignment = Alignment.Bottom) {
+                                            if (isLoading) {
+                                                CircularProgressIndicator(color = MeliBlue, strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
+                                            } else {
+                                                Text("$totalNoMes", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = TextBlack)
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(
+                                                    if (totalNoMes == 1) "turno" else "turnos",
+                                                    style = MaterialTheme.typography.bodyLarge,
+                                                    color = TextBlack,
+                                                    modifier = Modifier.padding(bottom = 4.dp)
+                                                )
+                                            }
                                         }
-
-                                        // Botão próximo
-                                        IconButton(
-                                            onClick = { irParaProximoMes() }
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.ArrowForward,
-                                                contentDescription = "Próximo mês",
-                                                tint = MeliBlue
-                                            )
-                                        }
+                                    }
+                                    TextButton(onClick = { showInfoDialog = true }) {
+                                        Text("Como funciona?", color = MeliBlue, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
                         }
-                        
-                        // Primeiro Calendário: Primeira Quinzena (01 a 15)
-                        item {
-                            QuinzenaCalendarSection(
-                                titulo = "Primeira Quinzena",
-                                diasInicio = 1,
-                                diasFim = 15,
-                                mes = mesSelecionado + 1, // Calendar usa 0-11, precisamos 1-12
-                                ano = anoSelecionado,
-                                datasTrabalhadas = datasTrabalhadas,
-                                datasEscaladas = datasEscaladas,
-                                cor = MeliBlue,
-                                isEditable = isEditable,
-                                onDayClick = if (isEditable) onDayClick else null
-                            )
-                        }
+                    }
 
-                        // Segundo Calendário: Segunda Quinzena (16 até o último dia)
-                        item {
-                            QuinzenaCalendarSection(
-                                titulo = "Segunda Quinzena",
-                                diasInicio = 16,
-                                diasFim = ultimoDiaMes,
-                                mes = mesSelecionado + 1,
-                                ano = anoSelecionado,
-                                datasTrabalhadas = datasTrabalhadas,
-                                datasEscaladas = datasEscaladas,
-                                cor = MeliBlue,
-                                isEditable = isEditable,
-                                onDayClick = if (isEditable) onDayClick else null
+                    item {
+                        QuinzenaCalendarSection(
+                            titulo = "1ª quinzena",
+                            diasInicio = 1,
+                            diasFim = 15,
+                            mes = mesSelecionado + 1, // Calendar usa 0-11, precisamos 1-12
+                            ano = anoSelecionado,
+                            datasTrabalhadas = datasTrabalhadas,
+                            datasEscaladas = datasEscaladas,
+                            cor = MeliBlue,
+                            isEditable = isEditable,
+                            onDayClick = if (isEditable) onDayClick else null
+                        )
+                    }
+
+                    item {
+                        QuinzenaCalendarSection(
+                            titulo = "2ª quinzena",
+                            diasInicio = 16,
+                            diasFim = ultimoDiaMes,
+                            mes = mesSelecionado + 1,
+                            ano = anoSelecionado,
+                            datasTrabalhadas = datasTrabalhadas,
+                            datasEscaladas = datasEscaladas,
+                            cor = MeliBlue,
+                            isEditable = isEditable,
+                            onDayClick = if (isEditable) onDayClick else null
+                        )
+                    }
+
+                    // Legenda sempre à vista (antes só no diálogo)
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            LegendaDia(cor = NeonGreen, cheio = true, texto = "Trabalhado")
+                            LegendaDia(cor = NeonGreen, cheio = true, texto = "Mais de um turno", marca = "3")
+                            LegendaDia(cor = MeliBlue, cheio = false, texto = "Escalado")
+                        }
+                        if (isEditable) {
+                            Text(
+                                "Cada toque soma um turno no dia (até 3). O 4º toque limpa o dia.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextGrayLightMode,
+                                modifier = Modifier.padding(start = 4.dp, top = 8.dp)
                             )
                         }
                     }
@@ -903,17 +899,18 @@ fun DriverQuinzenaScreen(
         Scaffold(
             topBar = {
                 AppTopBar(
-                    title = minhaQuinzena?.motoristaNome ?: "Quinzena",
+                    title = nomeMotorista.ifBlank { "Quinzena" },
+                    subtitle = "Toque num dia para somar um turno",
                     navigationIcon = Icons.AutoMirrored.Filled.ArrowBack,
                     onNavigationClick = onBack
                 )
             },
-            containerColor = Color.White
+            containerColor = Color.Transparent
         ) { paddingValues ->
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(paddingValues)
+                    .padding(top = paddingValues.calculateTopPadding())
             ) {
                 screenContent()
             }
@@ -929,7 +926,7 @@ fun DriverQuinzenaScreen(
             onDismissRequest = { showInfoDialog = false },
             title = {
                 Text(
-                    text = "Como funciona a Quinzena",
+                    text = "Como funciona a quinzena",
                     color = TextBlack,
                     fontWeight = FontWeight.Bold
                 )
@@ -940,7 +937,7 @@ fun DriverQuinzenaScreen(
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     Text(
-                        text = "Esta página mostra os dias trabalhados durante o mês, divididos em duas quinzenas (1ª quinzena: dias 1-15, 2ª quinzena: dias 16 até o fim do mês).",
+                        text = "Aqui ficam os turnos que você trabalhou no mês, dia a dia, separados em duas quinzenas: do dia 1 ao 15 e do 16 ao fim do mês. O dia de hoje aparece em amarelo.",
                         color = MaterialTheme.colorScheme.onSurface,
                         style = MaterialTheme.typography.bodyMedium
                     )
@@ -961,17 +958,17 @@ fun DriverQuinzenaScreen(
                             modifier = Modifier
                                 .size(24.dp)
                                 .background(
-                                    color = NeonOrange.copy(alpha = 0.3f),
-                                    shape = MaterialTheme.shapes.small
+                                    color = NeonGreen,
+                                    shape = CircleShape
                                 )
                                 .border(
                                     width = 2.dp,
-                                    color = NeonOrange.copy(alpha = 0.6f),
-                                    shape = MaterialTheme.shapes.small
+                                    color = NeonGreen,
+                                    shape = CircleShape
                                 )
                         )
                         Text(
-                            text = "Laranja: Dia concluído 1 vez",
+                            text = "Verde: trabalhou um turno no dia",
                             color = MaterialTheme.colorScheme.onSurface,
                             style = MaterialTheme.typography.bodyMedium
                         )
@@ -986,17 +983,17 @@ fun DriverQuinzenaScreen(
                             modifier = Modifier
                                 .size(24.dp)
                                 .background(
-                                    color = StatusError.copy(alpha = 0.3f),
-                                    shape = MaterialTheme.shapes.small
+                                    color = NeonGreen,
+                                    shape = CircleShape
                                 )
                                 .border(
                                     width = 2.dp,
-                                    color = StatusError.copy(alpha = 0.6f),
+                                    color = TextBlack,
                                     shape = MaterialTheme.shapes.small
                                 )
                         )
                         Text(
-                            text = "Vermelho: Dia marcado 2 vezes",
+                            text = "Verde com número: quantos turnos trabalhou no dia (ex.: 3 = AM0, AM1 e PM1)",
                             color = MaterialTheme.colorScheme.onSurface,
                             style = MaterialTheme.typography.bodyMedium
                         )
@@ -1011,17 +1008,17 @@ fun DriverQuinzenaScreen(
                             modifier = Modifier
                                 .size(24.dp)
                                 .background(
-                                    color = MeliBlue.copy(alpha = 0.1f),
-                                    shape = MaterialTheme.shapes.small
+                                    color = Color.Transparent,
+                                    shape = CircleShape
                                 )
                                 .border(
-                                    width = 1.dp,
-                                    color = MeliBlue.copy(alpha = 0.3f),
+                                    width = 2.dp,
+                                    color = MeliBlue,
                                     shape = MaterialTheme.shapes.small
                                 )
                         )
                         Text(
-                            text = "Azul: Dia não concluído",
+                            text = "Contorno azul: escalado, ainda sem conclusão",
                             color = MaterialTheme.colorScheme.onSurface,
                             style = MaterialTheme.typography.bodyMedium
                         )
@@ -1053,132 +1050,147 @@ fun QuinzenaCalendarSection(
     diasFim: Int,
     mes: Int,
     ano: Int,
-    datasTrabalhadas: List<String>, // Datas concluídas (permite duplicação - vermelho se 2+ vezes)
-    datasEscaladas: Set<String>, // Datas escaladas mas não concluídas (azul)
+    datasTrabalhadas: List<String>, // Uma entrada por turno trabalhado (repete a data se foi mais de um turno)
+    datasEscaladas: Set<String>, // Datas escaladas mas não concluídas
     cor: androidx.compose.ui.graphics.Color,
     isEditable: Boolean = false, // Se true, permite clicar nos dias para editar
     onDayClick: ((String) -> Unit)? = null // Callback quando clicar em um dia (apenas se isEditable == true)
 ) {
-    AppCard {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            // Título da seção
-            Text(
-                text = titulo,
-                style = MaterialTheme.typography.titleLarge,
-                color = cor,
-                fontWeight = FontWeight.Bold
-            )
-            
-            // Grid de dias
-            val dias = (diasInicio..diasFim).toList()
-            val diasPorLinha = 7
-            
-            Column(
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                dias.chunked(diasPorLinha).forEach { linha ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+    val dias = (diasInicio..diasFim).toList()
+    val diasTrabalhadosNestaSecao = dias.sumOf { dia ->
+        datasTrabalhadas.count { it == formatarDataParaComparacao(dia, mes, ano) }
+    }
+    // Dia da semana do primeiro dia da seção (0 = domingo), para alinhar com o cabeçalho
+    val deslocamento = remember(diasInicio, mes, ano) {
+        val cal = Calendar.getInstance()
+        cal.set(ano, mes - 1, diasInicio)
+        cal.get(Calendar.DAY_OF_WEEK) - 1
+    }
+    val hoje = remember { Calendar.getInstance() }
+    val diaDeHoje = if (hoje.get(Calendar.YEAR) == ano && hoje.get(Calendar.MONTH) + 1 == mes) hoje.get(Calendar.DAY_OF_MONTH) else -1
+
+    AppCard(modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.weight(1f)) {
+                    Text(titulo, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TextBlack)
+                    Text(
+                        "Dias ${diasInicio.toString().padStart(2, '0')} a $diasFim",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextGrayLightMode
+                    )
+                }
+                Surface(
+                    color = if (diasTrabalhadosNestaSecao > 0) NeonGreen.copy(alpha = 0.12f) else LightSurfaceVariant,
+                    shape = RoundedCornerShape(50)
+                ) {
+                    Text(
+                        "$diasTrabalhadosNestaSecao ${if (diasTrabalhadosNestaSecao == 1) "turno" else "turnos"}",
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = if (diasTrabalhadosNestaSecao > 0) NeonGreen else TextGrayLightMode
+                    )
+                }
+            }
+
+            // Cabeçalho dos dias da semana
+            Row(Modifier.fillMaxWidth()) {
+                listOf("D", "S", "T", "Q", "Q", "S", "S").forEach { letra ->
+                    Text(
+                        letra,
+                        modifier = Modifier.weight(1f),
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextGrayLightMode
+                    )
+                }
+            }
+
+            val celulas: List<Int?> = List(deslocamento) { null } + dias
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                celulas.chunked(7).forEach { linha ->
+                    Row(modifier = Modifier.fillMaxWidth()) {
                         linha.forEach { dia ->
-                            val dataFormatada = formatarDataParaComparacao(dia, mes, ano)
-                            // ✅ NOVO: Contar quantas vezes a data foi marcada (permite duplicação)
-                            val vezesMarcado = datasTrabalhadas.count { it == dataFormatada }
-                            val concluido = vezesMarcado > 0
-                            val escalado = datasEscaladas.contains(dataFormatada)
-                            
-                            // Determinar cor baseado no estado
-                            val corDia = when {
-                                vezesMarcado >= 2 -> StatusError // Vermelho para duplicado (2+ vezes)
-                                concluido -> NeonOrange // Laranja para concluído (1 vez)
-                                escalado -> MeliBlue // Azul para escalado (mas não concluído)
-                                else -> cor // Cor padrão (cinza/transparente)
-                            }
-                            
                             Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .aspectRatio(1f),
+                                modifier = Modifier.weight(1f).aspectRatio(1f).padding(2.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                // Caixa principal com cor baseada no estado
-                                // Apenas concluído tem cor mais forte, escalado fica fraco (igual ao padrão)
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .then(
-                                            if (isEditable && onDayClick != null) {
-                                                Modifier.clickable {
-                                                    onDayClick(dataFormatada)
+                                if (dia != null) {
+                                    val dataFormatada = formatarDataParaComparacao(dia, mes, ano)
+                                    val vezesMarcado = datasTrabalhadas.count { it == dataFormatada }
+                                    val concluido = vezesMarcado > 0
+                                    val escalado = datasEscaladas.contains(dataFormatada)
+                                    val ehHoje = dia == diaDeHoje
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(CircleShape)
+                                            .background(
+                                                when {
+                                                    concluido -> NeonGreen
+                                                    ehHoje -> MeliYellow
+                                                    else -> Color.Transparent
                                                 }
-                                            } else {
-                                                Modifier
-                                            }
+                                            )
+                                            .then(
+                                                if (escalado && !concluido) Modifier.border(2.dp, MeliBlue, CircleShape)
+                                                else Modifier
+                                            )
+                                            .then(
+                                                if (isEditable && onDayClick != null) Modifier.clickable { onDayClick(dataFormatada) }
+                                                else Modifier
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = dia.toString(),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = if (concluido) Color.White else TextBlack,
+                                            fontWeight = if (concluido || ehHoje) FontWeight.Bold else FontWeight.Normal
                                         )
-                                        .background(
-                                            // Apenas concluído tem cor mais forte (0.3f), escalado fica fraco (0.1f)
-                                            color = corDia.copy(alpha = if (concluido) 0.3f else 0.1f),
-                                            shape = MaterialTheme.shapes.small
-                                        )
-                                        .border(
-                                            // Apenas concluído tem borda mais grossa (2.dp), escalado fica fino (1.dp)
-                                            width = if (concluido) 2.dp else 1.dp,
-                                            // Apenas concluído tem borda mais forte (0.6f), escalado fica fraco (0.3f)
-                                            color = corDia.copy(alpha = if (concluido) 0.6f else 0.3f),
-                                            shape = MaterialTheme.shapes.small
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    // Número do dia
-                                    Text(
-                                        text = dia.toString().padStart(2, '0'),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        // Apenas concluído tem texto em negrito
-                                        fontWeight = if (concluido) FontWeight.Bold else FontWeight.Normal
-                                    )
+                                    }
+                                    if (vezesMarcado >= 2) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .size(16.dp)
+                                                .clip(CircleShape)
+                                                .background(TextBlack),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text("$vezesMarcado", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
                                 }
                             }
                         }
-                        
-                        // Preencher espaços vazios se necessário
-                        repeat(diasPorLinha - linha.size) {
-                            Spacer(modifier = Modifier.weight(1f))
-                        }
+                        repeat(7 - linha.size) { Spacer(modifier = Modifier.weight(1f)) }
                     }
                 }
             }
-            
-            // Contador de dias trabalhados nesta seção (total de vezes marcado nos dias desta quinzena)
-            val diasTrabalhadosNestaSecao = dias.sumOf { dia ->
-                val dataFormatada = formatarDataParaComparacao(dia, mes, ano)
-                datasTrabalhadas.count { it == dataFormatada }
-            }
-            
-            HorizontalDivider(color = TextGrayLightMode.copy(alpha = 0.3f))
-            
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Dias trabalhados",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextGrayLightMode
-                )
-                Text(
-                    text = "$diasTrabalhadosNestaSecao / ${diasFim - diasInicio + 1}",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = cor,
-                    fontWeight = FontWeight.Bold
-                )
-            }
         }
+    }
+}
+
+@Composable
+private fun LegendaDia(cor: Color, cheio: Boolean, texto: String, marca: String? = null) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier
+                    .size(14.dp)
+                    .clip(CircleShape)
+                    .background(if (cheio) cor else Color.Transparent)
+                    .then(if (!cheio) Modifier.border(2.dp, cor, CircleShape) else Modifier)
+            )
+        }
+        if (marca != null) {
+            Spacer(Modifier.width(2.dp))
+            Text(marca, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = TextBlack)
+        }
+        Spacer(Modifier.width(6.dp))
+        Text(texto, style = MaterialTheme.typography.bodySmall, color = TextGrayLightMode)
     }
 }
 

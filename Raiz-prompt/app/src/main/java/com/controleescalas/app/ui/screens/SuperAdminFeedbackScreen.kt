@@ -1,349 +1,241 @@
 package com.controleescalas.app.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.controleescalas.app.data.models.Feedback
 import com.controleescalas.app.data.models.FeedbackStatus
-import com.controleescalas.app.ui.components.AppTopBar
-import com.controleescalas.app.ui.components.FeedbackCard
 import com.controleescalas.app.ui.components.AppCard
-import com.controleescalas.app.ui.components.SectionHeader
 import com.controleescalas.app.ui.theme.*
 import com.controleescalas.app.ui.viewmodels.FeedbackViewModel
+import java.text.SimpleDateFormat
+import java.util.*
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Feedbacks que os administradores mandam. Nada é marcado como lido sozinho:
+ * o "Novo" só sai quando o super admin marca como lido ou curte.
+ */
 @Composable
 fun SuperAdminFeedbackScreen(
     superAdminId: String,
-    onBack: () -> Unit,
-    viewModel: FeedbackViewModel = viewModel()
+    viewModel: FeedbackViewModel,
+    espacoInferior: Dp = 0.dp
 ) {
     val feedbacks by viewModel.feedbacks.collectAsState()
-    val isLoading by viewModel.isLoading.collectAsState()
-    val message by viewModel.message.collectAsState()
-    val error by viewModel.error.collectAsState()
+    val carregando by viewModel.isLoading.collectAsState()
 
-    var filtroSelecionado by remember { mutableStateOf<FeedbackStatus?>(null) }
-    
-    // Estados para edição/exclusão
-    var feedbackParaEditar by remember { mutableStateOf<Feedback?>(null) }
-    var feedbackParaExcluir by remember { mutableStateOf<Feedback?>(null) }
-    var textoEditado by remember { mutableStateOf("") }
+    var soNovos by remember { mutableStateOf(false) }
+    var paraExcluir by remember { mutableStateOf<Feedback?>(null) }
 
-    // Carregar feedbacks
-    LaunchedEffect(Unit) {
-        viewModel.carregarTodosFeedbacks()
+    val ordenados = remember(feedbacks) { feedbacks.sortedByDescending { it.data } }
+    val novos = remember(ordenados) { ordenados.filter { it.status == FeedbackStatus.NOVO } }
+    val lista = if (soNovos) novos else ordenados
+
+    // Se o filtro "Novos" esvaziar (tudo lido), volta para "Todos"
+    LaunchedEffect(novos.isEmpty()) {
+        if (novos.isEmpty()) soNovos = false
     }
 
-    // Marcar como lido quando visualizar
-    LaunchedEffect(feedbacks) {
-        feedbacks.forEach { feedback ->
-            if (feedback.status == FeedbackStatus.NOVO) {
-                viewModel.marcarComoLido(feedback.id)
-            }
-        }
-    }
-
-    // Filtrar feedbacks
-    val feedbacksFiltrados = remember(feedbacks, filtroSelecionado) {
-        if (filtroSelecionado == null) {
-            feedbacks
-        } else {
-            feedbacks.filter { it.status == filtroSelecionado }
-        }
-    }
-
-    // Contadores
-    val contadores = remember(feedbacks) {
-        val novos = feedbacks.count { it.status == FeedbackStatus.NOVO }
-        val lidos = feedbacks.count { it.status == FeedbackStatus.LIDO }
-        val curtidos = feedbacks.count { it.status == FeedbackStatus.CURTIDO }
-        Triple(novos, lidos, curtidos)
-    }
-
-    // Limpar mensagens
-    LaunchedEffect(message) {
-        if (message != null) {
-            kotlinx.coroutines.delay(3000)
-            viewModel.clearMessages()
-        }
-    }
-
-    LaunchedEffect(error) {
-        if (error != null) {
-            kotlinx.coroutines.delay(5000)
-            viewModel.clearMessages()
-        }
-    }
-
-    Scaffold(
-        topBar = {
-            AppTopBar(
-                title = "Feedbacks",
-                navigationIcon = Icons.AutoMirrored.Filled.ArrowBack,
-                onNavigationClick = onBack
-            )
-        },
-        containerColor = Color.White
-    ) { paddingValues ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
-        ) {
-            Column(
-                modifier = Modifier.fillMaxSize()
-            ) {
-                // Filtros
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilterChip(
-                    selected = filtroSelecionado == null,
-                    onClick = { filtroSelecionado = null },
-                    label = { 
-                        Text(
-                            "Todos (${feedbacks.size})",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        ) 
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MeliBlue,
-                        selectedLabelColor = Color.Black
-                    )
-                )
-                FilterChip(
-                    selected = filtroSelecionado == FeedbackStatus.NOVO,
-                    onClick = { filtroSelecionado = FeedbackStatus.NOVO },
-                    label = { 
-                        Text(
-                            "Novos (${contadores.first})",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        ) 
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MeliBlue,
-                        selectedLabelColor = Color.White
-                    )
-                )
-                FilterChip(
-                    selected = filtroSelecionado == FeedbackStatus.LIDO,
-                    onClick = { filtroSelecionado = FeedbackStatus.LIDO },
-                    label = { 
-                        Text(
-                            "Lidos (${contadores.second})",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        ) 
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = NeonOrange,
-                        selectedLabelColor = Color.White
-                    )
-                )
-                FilterChip(
-                    selected = filtroSelecionado == FeedbackStatus.CURTIDO,
-                    onClick = { filtroSelecionado = FeedbackStatus.CURTIDO },
-                    label = { 
-                        Text(
-                            "Curtidos (${contadores.third})",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        ) 
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MeliBlue,
-                        selectedLabelColor = Color.Black
-                    )
-                )
-            }
-
-            // Lista de feedbacks
-            if (isLoading && feedbacks.isEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(color = MeliBlue)
-                }
-            } else if (feedbacksFiltrados.isEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    AppCard {
-                        Column(
-                            modifier = Modifier.padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.Feedback,
-                                contentDescription = null,
-                                tint = TextGrayLightMode,
-                                modifier = Modifier.size(48.dp)
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + espacoInferior),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item(key = "cabecalho") {
+            AppCard(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "Feedbacks",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = TextBlack
                             )
                             Text(
-                                text = if (filtroSelecionado == null) {
-                                    "Nenhum feedback"
-                                } else {
-                                    "Nenhum feedback ${filtroSelecionado?.name?.lowercase()}"
+                                when (novos.size) {
+                                    0 -> "Nenhuma mensagem nova."
+                                    1 -> "1 mensagem nova dos administradores."
+                                    else -> "${novos.size} mensagens novas dos administradores."
                                 },
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = TextGrayLightMode,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextGrayLightMode
                             )
                         }
-                    }
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(feedbacksFiltrados) { feedback ->
-                        FeedbackCard(
-                            feedback = feedback,
-                            isSuperAdmin = true,
-                            isOwner = true,
-                            onEditar = {
-                                feedbackParaEditar = feedback
-                                textoEditado = feedback.mensagem
-                            },
-                            onExcluir = {
-                                feedbackParaExcluir = feedback
-                            },
-                            onCurtir = {
-                                if (feedback.status != FeedbackStatus.CURTIDO) {
-                                    viewModel.curtirFeedback(feedback.id, superAdminId)
-                                }
+                        if (carregando) {
+                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp, color = MeliBlue)
+                        } else {
+                            IconButton(onClick = { viewModel.carregarTodosFeedbacks() }) {
+                                Icon(Icons.Default.Refresh, contentDescription = "Atualizar", tint = MeliBlue)
                             }
-                        )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Filtro("Todos (${ordenados.size})", selecionado = !soNovos) { soNovos = false }
+                        Filtro("Novos (${novos.size})", selecionado = soNovos, enabled = novos.isNotEmpty()) { soNovos = true }
+                        Spacer(Modifier.weight(1f))
+                        if (novos.size > 1) {
+                            TextButton(onClick = { novos.forEach { viewModel.marcarComoLido(it.id) } }) {
+                                Text("Ler todos", color = MeliBlue, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
                     }
                 }
             }
-            }
+        }
 
-            // Mensagens (fora do Column, dentro do Box)
-            message?.let { msg ->
-                Snackbar(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(16.dp),
-                    containerColor = MeliBlue,
-                    contentColor = Color.Black
-                ) {
-                    Text(msg)
+        if (lista.isEmpty() && !carregando) {
+            item(key = "vazio") {
+                AppCard(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        "Quando um administrador mandar uma sugestão ou reclamação pelo app, ela aparece aqui.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextGrayLightMode
+                    )
+                }
+            }
+        }
+
+        items(lista, key = { it.id }) { feedback ->
+            CartaoFeedback(
+                feedback = feedback,
+                onMarcarLido = { viewModel.marcarComoLido(feedback.id) },
+                onCurtir = { viewModel.curtirFeedback(feedback.id, superAdminId) },
+                onExcluir = { paraExcluir = feedback }
+            )
+        }
+    }
+
+    paraExcluir?.let { feedback ->
+        AlertDialog(
+            onDismissRequest = { paraExcluir = null },
+            title = { Text("Excluir feedback?") },
+            text = { Text("A mensagem de ${feedback.adminNome} será apagada.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.excluirFeedback(feedback.id, superAdminId, true)
+                    paraExcluir = null
+                }) { Text("Excluir", color = StatusError, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { paraExcluir = null }) { Text("Cancelar", color = MeliBlue) }
+            },
+            containerColor = Color.White
+        )
+    }
+}
+
+@Composable
+private fun Filtro(texto: String, selecionado: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (selecionado) MeliYellow else LightSurfaceVariant)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 7.dp)
+    ) {
+        Text(
+            texto,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selecionado) FontWeight.Bold else FontWeight.Medium,
+            color = if (enabled) TextBlack else TextGrayLightMode
+        )
+    }
+}
+
+@Composable
+private fun CartaoFeedback(
+    feedback: Feedback,
+    onMarcarLido: () -> Unit,
+    onCurtir: () -> Unit,
+    onExcluir: () -> Unit
+) {
+    val novo = feedback.status == FeedbackStatus.NOVO
+    val curtido = feedback.status == FeedbackStatus.CURTIDO
+    val quando = remember(feedback.data) {
+        SimpleDateFormat("dd/MM/yyyy 'às' HH:mm", Locale("pt", "BR")).format(Date(feedback.data))
+    }
+
+    AppCard(modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AvatarBase(feedback.adminNome, MeliYellow)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        feedback.adminNome.ifBlank { "Administrador" },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextBlack,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        "${feedback.baseNome} · $quando",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextGrayLightMode,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (novo) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(MeliBlue)
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text("Novo", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color.White)
+                    }
                 }
             }
 
-            error?.let { err ->
-                Snackbar(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(16.dp),
-                    containerColor = Color(0xFFEF4444),
-                    contentColor = Color.White
-                ) {
-                    Text(err)
+            Text(feedback.mensagem, style = MaterialTheme.typography.bodyMedium, color = TextBlack)
+
+            HorizontalDivider(color = CardBorderLight)
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (novo) {
+                    TextButton(onClick = onMarcarLido, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                        Icon(Icons.Default.DoneAll, contentDescription = null, tint = MeliBlue, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Marcar como lido", color = MeliBlue)
+                    }
                 }
-            }
-
-            // Diálogo de edição
-            feedbackParaEditar?.let { feedback ->
-                AlertDialog(
-                    onDismissRequest = { feedbackParaEditar = null },
-                    title = { Text("Editar Feedback", color = TextBlack) },
-                    text = {
-                        OutlinedTextField(
-                            value = textoEditado,
-                            onValueChange = { textoEditado = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Mensagem", color = TextGrayLightMode) },
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = TextBlack,
-                                unfocusedTextColor = TextBlack,
-                                focusedBorderColor = MeliBlue,
-                                unfocusedBorderColor = CardBorderLight,
-                                focusedLabelColor = MeliBlue,
-                                unfocusedLabelColor = TextGrayLightMode
-                            ),
-                            maxLines = 5
-                        )
-                    },
-                    confirmButton = {
-                        Button(
-                            onClick = {
-                                viewModel.editarFeedback(
-                                    feedback.id,
-                                    textoEditado,
-                                    superAdminId,
-                                    true
-                                )
-                                feedbackParaEditar = null
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = MeliBlue)
-                        ) {
-                            Text("Salvar", color = Color.Black)
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { feedbackParaEditar = null }) {
-                            Text("Cancelar", color = TextGrayLightMode)
-                        }
-                    },
-                    containerColor = Color.White
-                )
-            }
-
-            // Diálogo de confirmação de exclusão
-            feedbackParaExcluir?.let { feedback ->
-                AlertDialog(
-                    onDismissRequest = { feedbackParaExcluir = null },
-                    title = { Text("Excluir Feedback", color = TextBlack) },
-                    text = { Text("Tem certeza que deseja excluir este feedback?", color = TextGrayLightMode) },
-                    confirmButton = {
-                        Button(
-                            onClick = {
-                                viewModel.excluirFeedback(feedback.id, superAdminId, true)
-                                feedbackParaExcluir = null
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444))
-                        ) {
-                            Text("Excluir", color = Color.White)
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { feedbackParaExcluir = null }) {
-                            Text("Cancelar", color = TextGrayLightMode)
-                        }
-                    },
-                    containerColor = Color.White
-                )
+                if (curtido) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 8.dp)) {
+                        Icon(Icons.Default.ThumbUp, contentDescription = null, tint = NeonGreen, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Curtido", style = MaterialTheme.typography.bodySmall, color = NeonGreen, fontWeight = FontWeight.SemiBold)
+                    }
+                } else {
+                    TextButton(onClick = onCurtir, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                        Icon(Icons.Default.ThumbUpOffAlt, contentDescription = null, tint = TextGrayLightMode, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Curtir", color = TextGrayLightMode)
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = onExcluir) {
+                    Icon(Icons.Default.DeleteOutline, contentDescription = "Excluir", tint = TextGrayLightMode)
+                }
             }
         }
     }
 }
-

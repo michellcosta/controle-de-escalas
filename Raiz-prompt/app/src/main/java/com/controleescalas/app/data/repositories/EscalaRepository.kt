@@ -200,13 +200,19 @@ class EscalaRepository {
             println("🔍 DEBUG EscalaRepository.saveEscala: docId calculado = '$docId'")
             println("💾 EscalaRepository.saveEscala: Salvando escala $docId para base $baseId")
             
-            firestore
-                .collection("bases")
-                .document(baseId)
-                .collection("escalas")
-                .document(docId)
-                .set(escala)
-                .await()
+            // Timeout no await: o stream do Firestore cai com "Quota exceeded"
+            // de forma intermitente e o ACK se perde — a escrita GRAVA no
+            // servidor, mas o await pende para sempre e travava quem esperava
+            // a confirmação. 20s e solta (a escrita segue na fila do SDK).
+            kotlinx.coroutines.withTimeout(20_000) {
+                firestore
+                    .collection("bases")
+                    .document(baseId)
+                    .collection("escalas")
+                    .document(docId)
+                    .set(escala)
+                    .await()
+            }
             
             println("✅ EscalaRepository.saveEscala: Escala salva com sucesso!")
         } catch (e: Exception) {

@@ -150,7 +150,6 @@ fun List<Onda>.indicePosicional(indiceReal: Int): Int {
 @Composable
 fun OperationalDashboardScreen(
     baseId: String,
-    onNavigateToAdminPanel: () -> Unit = {},
     onOpenAssistente: (() -> Unit)? = null,
     viewModel: OperationalViewModel = viewModel()
 ) {
@@ -272,7 +271,6 @@ fun OperationalDashboardScreen(
     // disparava também na primeira composição — set() do documento inteiro
     // sem nenhuma alteração = escrita de cota de graça em cada troca de aba.
     
-    // Long-press no motorista abre o seletor "Mover para onda"
     Scaffold(
         containerColor = Color.Transparent,
         topBar = {
@@ -312,22 +310,18 @@ fun OperationalDashboardScreen(
             }
         }
     ) { paddingValues ->
-        PremiumBackground(modifier = Modifier.fillMaxSize()) {
+        PremiumBackground(
+            modifier = Modifier.fillMaxSize().padding(top = paddingValues.calculateTopPadding()),
+            faixaAmarela = true
+        ) {
             if (isLoading) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = MeliBlue)
                 }
             } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = paddingValues.calculateTopPadding())
-                ) {
+                Box(modifier = Modifier.fillMaxSize()) {
                     var showConfirmarLimpar by remember { mutableStateOf(false) }
                     var showColarEscala by remember { mutableStateOf(false) }
-                    // Long-press em motorista/rota → escolher a onda destino
-                    var motoristaParaMover by remember { mutableStateOf<OndaItem?>(null) }
-                    var ondaOrigemParaMover by remember { mutableIntStateOf(-1) }
 
                     Box(modifier = Modifier.fillMaxSize()) {
                         WavesContent(
@@ -389,8 +383,8 @@ fun OperationalDashboardScreen(
                             baseId = baseId,
                             turno = turnoAtual,
                             motoristas = motoristasDisponiveis,
-                            onAplicar = { ondasNovas ->
-                                viewModel.aplicarEscalaTexto(ondasNovas)
+                            onAplicar = { ondasNovas, turnoDetectado ->
+                                viewModel.aplicarEscalaTexto(ondasNovas, turnoDetectado)
                             },
                             onDismiss = { showColarEscala = false }
                         )
@@ -424,87 +418,12 @@ fun OperationalDashboardScreen(
                                         contentColor = Color.White
                                     )
                                 ) {
-                                    Text("LIMPAR TUDO", fontWeight = FontWeight.Bold)
+                                    Text("Limpar tudo", fontWeight = FontWeight.Bold)
                                 }
                             },
                             dismissButton = {
                                 TextButton(onClick = { showConfirmarLimpar = false }) {
-                                    Text("CANCELAR", color = TextGrayLightMode)
-                                }
-                            }
-                        )
-                    }
-
-                    // Long-press em motorista/rota → escolher a onda destino
-                    if (motoristaParaMover != null) {
-                        val item = motoristaParaMover!!
-                        val ondasReais = ondas.filter { !it.nome.equals("PRÉ-ESCALA", true) }
-                        AlertDialog(
-                            onDismissRequest = {
-                                motoristaParaMover = null
-                                ondaOrigemParaMover = -1
-                            },
-                            containerColor = Color.White,
-                            shape = RoundedCornerShape(16.dp),
-                            title = {
-                                Column {
-                                    Text(
-                                        "Mover ${item.nome.ifBlank { "rota ${item.rota}" }}",
-                                        color = TextBlack,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        "Escolha a onda de destino:",
-                                        color = TextGrayLightMode,
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-                                }
-                            },
-                            text = {
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    ondasReais.forEachIndexed { destino, onda ->
-                                        TextButton(
-                                            onClick = {
-                                                viewModel.moverMotoristaEntreOndas(ondaOrigemParaMover, destino, item)
-                                                motoristaParaMover = null
-                                                ondaOrigemParaMover = -1
-                                            },
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Text(
-                                                "${onda.nome}${if (destino == ondaOrigemParaMover) " (atual)" else ""}",
-                                                color = if (destino == ondaOrigemParaMover) TextGrayLightMode else TextBlack,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                    }
-                                    TextButton(
-                                        onClick = {
-                                            viewModel.moverMotoristaEntreOndas(
-                                                ondaOrigemParaMover,
-                                                ondasReais.size, // nova onda no fim
-                                                item
-                                            )
-                                            motoristaParaMover = null
-                                            ondaOrigemParaMover = -1
-                                        },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(
-                                            "➕ Nova onda",
-                                            color = MeliBlue,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                }
-                            },
-                            confirmButton = {},
-                            dismissButton = {
-                                TextButton(onClick = {
-                                    motoristaParaMover = null
-                                    ondaOrigemParaMover = -1
-                                }) {
-                                    Text("CANCELAR", color = TextGrayLightMode)
+                                    Text("Cancelar", color = MeliBlue)
                                 }
                             }
                         )
@@ -621,38 +540,48 @@ fun WavesContent(
         contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, 120.dp)
     ) {
         item {
-            // Seletor de Turno movido para dentro do LazyColumn
+          AppCard(modifier = Modifier.fillMaxWidth()) {
+           Column {
+            Text("Turno", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = TextGrayLightMode)
+            Spacer(Modifier.height(8.dp))
             TurnoSelector(
                 turnos = turnos,
                 turnoAtual = turnoAtual,
                 onTurnoChange = onTurnoChange
             )
 
-            // Colar a escala como texto (mensagem do WhatsApp) e montar as ondas
-            TextButton(
-                onClick = onColarEscalaClick,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 2.dp)
+            // Colar a escala como texto (mensagem do WhatsApp) e limpar o turno
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("📋 Colar escala (texto)", fontWeight = FontWeight.SemiBold, color = MeliBlue)
-            }
-
-            if (ondas.isNotEmpty()) {
-                TextButton(
-                    onClick = onLimparClick,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 2.dp)
+                OutlinedButton(
+                    onClick = onColarEscalaClick,
+                    modifier = Modifier.weight(1f).height(44.dp),
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, MeliBlue),
+                    colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White, contentColor = MeliBlue)
                 ) {
-                    Text(
-                        "🗑️ Limpar todas as ondas do turno $turnoAtual",
-                        color = StatusError,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium
-                    )
+                    Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Colar escala", fontWeight = FontWeight.SemiBold)
+                }
+                if (ondas.isNotEmpty()) {
+                    OutlinedButton(
+                        onClick = onLimparClick,
+                        modifier = Modifier.weight(1f).height(44.dp),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, StatusError.copy(alpha = 0.5f)),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White, contentColor = StatusError)
+                    ) {
+                        Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Limpar turno", fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
+           }
+          }
         }
 
         itemsIndexed(ondasNormais) { idx, onda ->
@@ -754,7 +683,7 @@ fun WavesContent(
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(horizontalAlignment = Alignment.Start) {
                         Text(
-                            "NOTIFICAR TODOS",
+                            "Notificar todos",
                             fontWeight = FontWeight.Bold,
                             fontSize = 16.sp
                         )
@@ -768,51 +697,6 @@ fun WavesContent(
                 
                 Spacer(modifier = Modifier.height(80.dp))
             }
-        }
-    }
-}
-
-@Composable
-fun ParkingContent(
-    ondas: List<Onda>,
-    motoristasStatus: Map<String, StatusMotorista>,
-    onCallToVaga: (OndaItem) -> Unit
-) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, 120.dp)
-    ) {
-        // Painel de Proximidade
-        item {
-            val proximityAlerts = emptyList<ProximityAlert>()
-            ProximityPanel(
-                proximityAlerts = proximityAlerts,
-                onDriverClick = { /* TODO */ }
-            )
-        }
-        
-        // Painel de Estacionamento
-        item {
-            val motoristasNoEstacionamento = ondas.flatMap { onda ->
-                onda.itens.mapNotNull { motorista ->
-                    val status = motoristasStatus[motorista.motoristaId]
-                    if (status?.estado == "ESTACIONAMENTO") Pair(motorista, status) else null
-                }
-            }
-            
-            val motoristasIndoParaEstacionamento = ondas.flatMap { onda ->
-                onda.itens.mapNotNull { motorista ->
-                    val status = motoristasStatus[motorista.motoristaId]
-                    if (status?.estado == "IR_ESTACIONAMENTO") Pair(motorista, status) else null
-                }
-            }
-            
-            ParkingPanel(
-                motoristasNoEstacionamento = motoristasNoEstacionamento,
-                motoristasIndoParaEstacionamento = motoristasIndoParaEstacionamento,
-                onCallToVaga = onCallToVaga
-            )
         }
     }
 }
@@ -883,24 +767,24 @@ fun TurnoSelector(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        val selecionadoFundo = MeliBlue
-        val selecionadoTexto = Color.White
-        val livreFundo = MaterialTheme.colorScheme.surfaceVariant
-        val livreTexto = MaterialTheme.colorScheme.onSurfaceVariant
-
         turnos.forEach { turno ->
-            Button(
+            val selecionado = turnoAtual == turno
+            Surface(
                 onClick = { onTurnoChange(turno) },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (turnoAtual == turno) selecionadoFundo else livreFundo,
-                    contentColor = if (turnoAtual == turno) selecionadoTexto else livreTexto
-                )
+                shape = RoundedCornerShape(50),
+                color = if (selecionado) MeliBlue else Color.White,
+                contentColor = if (selecionado) Color.White else TextBlack,
+                border = if (selecionado) null else BorderStroke(1.dp, CardBorderLight),
+                shadowElevation = if (selecionado) 2.dp else 0.dp
             ) {
-                Text(turno, fontWeight = FontWeight.Bold)
+                Text(
+                    turno,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+                )
             }
         }
     }
@@ -1055,18 +939,18 @@ fun WaveOperationCard(
                                     Icon(
                                         imageVector = Icons.Default.CheckCircle,
                                         contentDescription = "Todos concluídos",
-                                        tint = NeonGreen,
+                                        tint = StatusSuccess,
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
                                 Text(
                                     text = if (todosConcluidos) {
-                                        "✓ $concluidos/$totalMotoristas concluídos"
+                                        "$concluidos/$totalMotoristas concluídos"
                                     } else {
                                         "$concluidos/$totalMotoristas concluídos"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (todosConcluidos) NeonGreen else TextGrayLightMode
+                                    color = if (todosConcluidos) StatusSuccess else TextGrayLightMode
                                 )
                             }
                         }
@@ -1323,7 +1207,7 @@ fun WaveOperationCard(
             },
             dismissButton = {
                 TextButton(onClick = { showConfirmDeleteWaveDialog = false }) {
-                    Text("CANCELAR", color = TextGrayLightMode)
+                    Text("Cancelar", color = MeliBlue)
                 }
             }
         )
@@ -1375,13 +1259,13 @@ fun DriverOperationRow(
                     )
                 }
                 Surface(
-                    color = NeonOrange.copy(alpha = 0.2f),
+                    color = StatusWarning.copy(alpha = 0.2f),
                     shape = RoundedCornerShape(4.dp),
-                    border = BorderStroke(1.dp, NeonOrange)
+                    border = BorderStroke(1.dp, StatusWarning)
                 ) {
                     Text(
                         text = "LIVRE",
-                        color = NeonOrange,
+                        color = StatusWarning,
                         fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.labelSmall,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
@@ -1467,7 +1351,7 @@ fun DriverOperationRow(
                         Icon(
                             imageVector = Icons.Default.CheckCircle,
                             contentDescription = "Confirmado",
-                            tint = NeonGreen, // Verde: confirmado
+                            tint = StatusSuccess, // Verde: confirmado
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -1507,7 +1391,7 @@ fun DriverOperationRow(
                     motorista.sacas?.let { quantidade ->
                         Text(
                             text = "$quantidade sacas",
-                            color = NeonOrange,
+                            color = StatusWarning,
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Bold
                         )
@@ -1634,12 +1518,12 @@ fun EscolherMotoristaSlotDialog(
                                 )
                                 Text(
                                     when (disponibilidade) {
-                                        true -> "✓ Disponível neste turno"
-                                        false -> "✕ Indisponível neste turno"
+                                        true -> "Disponível neste turno"
+                                        false -> "Indisponível neste turno"
                                         else -> "Sem resposta"
                                     },
                                     color = when (disponibilidade) {
-                                        true -> NeonGreen
+                                        true -> StatusSuccess
                                         false -> StatusError
                                         else -> TextGrayLightMode
                                     },
@@ -1665,7 +1549,7 @@ fun EscolherMotoristaSlotDialog(
                 if (!mostrarOndas) {
                     TextButton(onClick = { mostrarOndas = true }) {
                         Text(
-                            "📌 Mover rota para outra onda",
+                            "Mover rota para outra onda",
                             color = MeliBlue,
                             style = MaterialTheme.typography.labelLarge
                         )
@@ -1707,7 +1591,7 @@ fun EscolherMotoristaSlotDialog(
                     }
                 }
                 TextButton(onClick = onDismiss) {
-                    Text("CANCELAR", color = TextGrayLightMode)
+                    Text("Cancelar", color = MeliBlue)
                 }
             }
         }
@@ -1911,7 +1795,7 @@ fun DriverActionsDialog(
             },
             dismissButton = {
                 TextButton(onClick = { showConfirmDelete = false }) {
-                    Text("CANCELAR", color = TextGrayLightMode)
+                    Text("Cancelar", color = MeliBlue)
                 }
             }
         )
@@ -1950,7 +1834,7 @@ fun DriverActionsDialog(
 
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            "📝 Edição de Campos:",
+                            "Edição dos campos",
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextBlack,
                             fontWeight = FontWeight.SemiBold
@@ -1963,7 +1847,7 @@ fun DriverActionsDialog(
 
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            "🎯 Ações do Motorista:",
+                            "Ações do motorista",
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextBlack,
                             fontWeight = FontWeight.SemiBold
@@ -1973,7 +1857,7 @@ fun DriverActionsDialog(
                         Text("• WhatsApp: Abre conversa no WhatsApp do motorista (se disponível)", style = MaterialTheme.typography.bodySmall, color = TextGrayLightMode)
                         Text("• CONCLUIR: Marca o carregamento como concluído", style = MaterialTheme.typography.bodySmall, color = TextGrayLightMode)
                         Text("• RESETAR STATUS: Volta o status do motorista para 'A CAMINHO'", style = MaterialTheme.typography.bodySmall, color = TextGrayLightMode)
-                        Text("• Excluir (🗑️): Remove o motorista da onda", style = MaterialTheme.typography.bodySmall, color = TextGrayLightMode)
+                        Text("• Excluir: remove o motorista da onda", style = MaterialTheme.typography.bodySmall, color = TextGrayLightMode)
                     }
                 }
             },
@@ -2120,7 +2004,7 @@ fun DriverActionsDialog(
                                 unfocusedTextColor = TextBlack,
                                 focusedContainerColor = Color.White,
                                 unfocusedContainerColor = Color.White,
-                                focusedBorderColor = NeonOrange,
+                                focusedBorderColor = StatusWarning,
                                 unfocusedBorderColor = CardBorderLight
                             ),
                             modifier = Modifier.weight(1f)
@@ -2241,7 +2125,7 @@ fun DriverActionsDialog(
                             Text(
                                 "CONCLUIR",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = NeonOrange,
+                                color = StatusWarning,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1
                             )
@@ -2365,45 +2249,61 @@ fun FillDriverDetailsDialog(
     var erroVaga by remember { mutableStateOf<String?>(null) }
     var erroRota by remember { mutableStateOf<String?>(null) }
     
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Color.White,
-        title = {
-            Column {
+    DialogoAnimado(
+        onDismiss = onDismiss,
+        titulo = "Adicionar à $targetName",
+        subtitulo = motorista.nome,
+        badge = {
+            val corModalidade = when (motorista.modalidade) {
+                "DEDICADO" -> NeonPurple
+                "UTILITARIO" -> Color(0xFF00BCD4)
+                "PASSEIO" -> StatusWarning
+                else -> MeliBlue
+            }
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .background(corModalidade.copy(alpha = 0.15f), RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center
+            ) {
                 Text(
-                    "Adicionar ${motorista.nome} à $targetName",
-                    color = MaterialTheme.colorScheme.onSurface,
+                    motorista.nome.trim().take(1).uppercase(),
+                    color = corModalidade,
                     fontWeight = FontWeight.Bold
                 )
-                Spacer(modifier = Modifier.height(4.dp))
-                Surface(
-                    color = when(motorista.modalidade) {
-                        "DEDICADO" -> NeonPurple.copy(alpha = 0.2f)
-                        "UTILITARIO" -> Color(0xFF00BCD4).copy(alpha = 0.2f)
-                        "PASSEIO" -> NeonOrange.copy(alpha = 0.2f)
-                        else -> NeonBlue.copy(alpha = 0.2f)
-                    },
-                    shape = RoundedCornerShape(4.dp)
-                ) {
-                    Text(
-                        text = motorista.modalidade,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = when(motorista.modalidade) {
-                            "DEDICADO" -> NeonPurple
-                            "UTILITARIO" -> Color(0xFF00BCD4)
-                            "PASSEIO" -> NeonOrange
-                            else -> NeonBlue
-                        },
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
             }
         },
-        text = {
+        conteudo = {
+            // Modalidade do motorista em destaque
+            Surface(
+                color = when(motorista.modalidade) {
+                    "DEDICADO" -> NeonPurple.copy(alpha = 0.2f)
+                    "UTILITARIO" -> Color(0xFF00BCD4).copy(alpha = 0.2f)
+                    "PASSEIO" -> StatusWarning.copy(alpha = 0.2f)
+                    else -> MeliBlue.copy(alpha = 0.2f)
+                },
+                shape = RoundedCornerShape(4.dp),
+                modifier = Modifier.padding(bottom = 16.dp)
+            ) {
+                Text(
+                    text = motorista.modalidade,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = when(motorista.modalidade) {
+                        "DEDICADO" -> NeonPurple
+                        "UTILITARIO" -> Color(0xFF00BCD4)
+                        "PASSEIO" -> StatusWarning
+                        else -> MeliBlue
+                    },
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
             Column(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 430.dp)
+                    .verticalScroll(rememberScrollState())
             ) {
                 // Campo Vaga (obrigatório com formatação automática ao perder foco)
                 val vagaInteractionSource = remember { MutableInteractionSource() }
@@ -2501,7 +2401,7 @@ fun FillDriverDetailsDialog(
                     onValueChange = { if (it.isEmpty() || it.all { char -> char.isDigit() }) sacas = it },
                     label = { Text("Sacas (opcional)", color = TextGrayLightMode) },
                     leadingIcon = {
-                        Icon(Icons.Default.ShoppingCart, null, tint = NeonOrange)
+                        Icon(Icons.Default.ShoppingCart, null, tint = StatusWarning)
                     },
                     placeholder = { Text("Ex: 12", color = TextGrayLightMode.copy(alpha = 0.5f)) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -2510,7 +2410,7 @@ fun FillDriverDetailsDialog(
                         unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
                         focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
                         unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        focusedBorderColor = NeonOrange,
+                        focusedBorderColor = StatusWarning,
                         unfocusedBorderColor = CardBorderLight
                     ),
                     modifier = Modifier.fillMaxWidth()
@@ -2524,7 +2424,12 @@ fun FillDriverDetailsDialog(
                 )
             }
         },
-        confirmButton = {
+        acoes = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancelar", color = MeliBlue)
+            }
+            val interacaoAdicionar = remember { MutableInteractionSource() }
+            val podeAdicionar = vaga.isNotBlank() && rota.isNotBlank() && erroVaga == null && erroRota == null
             Button(
                 onClick = {
                     // Validar antes de salvar
@@ -2532,30 +2437,29 @@ fun FillDriverDetailsDialog(
                     val rotaFormatada = formatarRota(rota)
                     val (vagaValida, mensagemVaga) = validarVagaNaOnda(ondas, ondaIndex, vagaFormatada)
                     val (rotaValida, mensagemRota) = validarRotaNoTurno(ondas, rotaFormatada)
-                    
+
                     erroVaga = mensagemVaga
                     erroRota = mensagemRota
-                    
+
                     if (vagaFormatada.isNotBlank() && rota.isNotBlank() && vagaValida && rotaValida) {
                         val sacasInt = sacas.toIntOrNull()
                         onConfirm(vagaFormatada, rotaFormatada, sacasInt)
                     }
                 },
-                enabled = vaga.isNotBlank() && rota.isNotBlank() && erroVaga == null && erroRota == null,
+                enabled = podeAdicionar,
+                interactionSource = interacaoAdicionar,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MeliBlue,
                     contentColor = Color.White,
                     disabledContainerColor = TextDisabled.copy(alpha = 0.3f)
-                )
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .pressionar(interacaoAdicionar, habilitado = podeAdicionar)
             ) {
                 Icon(Icons.Default.Add, null, modifier = Modifier.size(20.dp))
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("ADICIONAR", fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("CANCELAR", color = TextGrayLightMode)
             }
         }
     )
@@ -2594,60 +2498,52 @@ fun AddDriverDialog(
         }
     }
     
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-        title = { 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    "Adicionar Motorista à $targetName", 
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f)
-                )
-                IconButton(
-                    onClick = { showInfoDialog = true },
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Info,
-                        contentDescription = "Informações",
-                        tint = MeliBlue,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            }
-        },
-        text = {
+    DialogoAnimado(
+        onDismiss = onDismiss,
+        titulo = "Adicionar motorista",
+        subtitulo = "à $targetName",
+        icone = Icons.Default.Group,
+        acaoFechar = onDismiss,
+        conteudo = {
             Column(modifier = Modifier.fillMaxWidth()) {
-                // Campo de pesquisa (sem placeholder para ser mais compacto)
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 16.dp),
-                    leadingIcon = {
+                // Campo de pesquisa + ajuda (info movido para o lado da busca)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(bottom = 16.dp),
+                        leadingIcon = {
+                            Icon(
+                                Icons.Default.Search,
+                                contentDescription = "Pesquisar",
+                                tint = MeliBlue
+                            )
+                        },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            focusedBorderColor = MeliBlue,
+                            unfocusedBorderColor = CardBorderLight,
+                            focusedLabelColor = MeliBlue,
+                            unfocusedLabelColor = TextGrayLightMode
+                        ),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    IconButton(
+                        onClick = { showInfoDialog = true },
+                        modifier = Modifier.padding(start = 4.dp, bottom = 16.dp)
+                    ) {
                         Icon(
-                            Icons.Default.Search,
-                            contentDescription = "Pesquisar",
-                            tint = MeliBlue
+                            Icons.Default.Info,
+                            contentDescription = "Informações",
+                            tint = MeliBlue,
+                            modifier = Modifier.size(22.dp)
                         )
-                    },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                        focusedBorderColor = MeliBlue,
-                        unfocusedBorderColor = CardBorderLight,
-                        focusedLabelColor = MeliBlue,
-                        unfocusedLabelColor = TextGrayLightMode
-                    ),
-                    shape = RoundedCornerShape(12.dp)
-                )
+                    }
+                }
                 
                 // Filtro de Modalidade (organizado com opção "Todos")
                 Row(
@@ -2679,9 +2575,9 @@ fun AddDriverDialog(
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = when(modalidade) {
                                     "DEDICADO" -> NeonPurple
-                                    "UTILITARIO" -> NeonBlue
-                                    "PASSEIO" -> NeonOrange
-                                    else -> NeonGreen
+                                    "UTILITARIO" -> MeliBlue
+                                    "PASSEIO" -> StatusWarning
+                                    else -> StatusSuccess
                                 },
                                 selectedLabelColor = if (modalidade == "DEDICADO") TextWhite else Color.Black
                             )
@@ -2738,12 +2634,9 @@ fun AddDriverDialog(
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("FECHAR", color = MeliBlue) }
         }
     )
-    
+
     // Diálogo de informações
     if (showInfoDialog) {
         AlertDialog(

@@ -415,7 +415,8 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
                             baseId = baseId,
                             motoristaId = motoristaId,
                             motoristaNome = motoristaNome,
-                            data = dataAtual
+                            data = dataAtual,
+                            turno = _escalaInfo.value?.turno
                         )
                         println("✅ DriverViewModel: Dia trabalhado incrementado na quinzena para data $dataAtual")
                     } catch (e: Exception) {

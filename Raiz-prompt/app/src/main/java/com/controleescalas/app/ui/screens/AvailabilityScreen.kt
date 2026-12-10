@@ -1,5 +1,8 @@
 package com.controleescalas.app.ui.screens
 
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -68,7 +71,7 @@ fun AvailabilityScreen(
     Scaffold(
         topBar = {
             AppTopBar(
-                title = "Gestão de Disponibilidade",
+                title = "Disponibilidade",
                 actions = {
                     IconButton(onClick = { showInfoDialog = true }) {
                         Icon(
@@ -82,7 +85,7 @@ fun AvailabilityScreen(
         containerColor = Color.Transparent
     ) { padding ->
         Box(modifier = Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
-        PremiumBackground(modifier = Modifier.fillMaxSize()) {
+        PremiumBackground(modifier = Modifier.fillMaxSize(), faixaAmarela = true) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -109,7 +112,7 @@ fun AvailabilityScreen(
                             Text(
                                 text = "$totalDisponiveis",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = NeonGreen,
+                                color = StatusSuccess,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
@@ -122,7 +125,7 @@ fun AvailabilityScreen(
                             Text(
                                 text = "$totalIndisponiveis",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = NeonOrange,
+                                color = StatusWarning,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
@@ -151,29 +154,11 @@ fun AvailabilityScreen(
             // Abas = turnos cadastrados da base
             Column(modifier = Modifier.weight(1f)) {
                 if (turnosDaBase.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        turnosDaBase.forEach { turno ->
-                            val selecionado = turno == turnoSelecionadoSeguro
-                            val countTurno = motoristas.count {
-                                it.estadoNoTurno(turno) != null
-                            }
-                            FilterChip(
-                                selected = selecionado,
-                                onClick = { turnoSelecionado = turno },
-                                label = { Text(turno, fontWeight = FontWeight.Bold) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MeliBlue,
-                                    selectedLabelColor = Color.White,
-                                    labelColor = TextGrayLightMode
-                                )
-                            )
-                        }
-                    }
+                    TurnoSelector(
+                        turnos = turnosDaBase,
+                        turnoAtual = turnoSelecionadoSeguro,
+                        onTurnoChange = { turnoSelecionado = it }
+                    )
                 }
 
                 // Conteúdo da aba (motoristas por estado NO TURNO selecionado)
@@ -185,51 +170,37 @@ fun AvailabilityScreen(
 
                 // Sub-abas de estado dentro do turno
                 val estadoSelecionado = remember(turnoSelecionadoSeguro) { mutableStateOf(0) }
-                val tabsEstado = listOf("Disponível", "Indisponível", "Sem Resposta")
-                TabRow(
-                    selectedTabIndex = estadoSelecionado.value,
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    contentColor = MaterialTheme.colorScheme.onSurface
+                val tabsEstado = listOf("Sim", "Não", "Sem resposta")
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color.White,
+                    shadowElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    tabsEstado.forEachIndexed { index, title ->
-                        Tab(
-                            selected = estadoSelecionado.value == index,
-                            onClick = { estadoSelecionado.value = index },
-                            text = {
+                    Row(modifier = Modifier.padding(4.dp)) {
+                        tabsEstado.forEachIndexed { index, title ->
+                            val selecionado = estadoSelecionado.value == index
+                            Surface(
+                                onClick = { estadoSelecionado.value = index },
+                                shape = RoundedCornerShape(50),
+                                color = if (selecionado) MeliBlue.copy(alpha = 0.12f) else Color.Transparent,
+                                modifier = Modifier.weight(1f)
+                            ) {
                                 Row(
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(vertical = 10.dp)
                                 ) {
                                     Text(
                                         text = title,
-                                        fontWeight = if (estadoSelecionado.value == index) FontWeight.Bold else FontWeight.Normal
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (selecionado) MeliBlue else TextBlack,
+                                        fontWeight = if (selecionado) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1
                                     )
-                                    val count = when (index) {
-                                        0 -> disponiveis.size
-                                        1 -> indisponiveis.size
-                                        else -> semResposta.size
-                                    }
-                                    if (count > 0) {
-                                        Surface(
-                                            color = when (index) {
-                                                0 -> NeonGreen
-                                                1 -> NeonOrange
-                                                else -> TextGrayLightMode
-                                            },
-                                            shape = MaterialTheme.shapes.small
-                                        ) {
-                                            Text(
-                                                text = "$count",
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = Color.Black,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                    }
                                 }
                             }
-                        )
+                        }
                     }
                 }
 
@@ -253,8 +224,8 @@ fun AvailabilityScreen(
                             Icon(
                                 Icons.Default.Info,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(48.dp)
+                                tint = TextGrayLightMode.copy(alpha = 0.5f),
+                                modifier = Modifier.size(40.dp)
                             )
                             Text(
                                 text = when (estadoSelecionado.value) {
@@ -416,7 +387,7 @@ fun AvailabilityItemRow(
                     Icon(
                         Icons.Default.CheckCircle,
                         contentDescription = "Disponível",
-                        tint = NeonGreen,
+                        tint = StatusSuccess,
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -424,7 +395,7 @@ fun AvailabilityItemRow(
                     Icon(
                         Icons.Default.Close,
                         contentDescription = "Indisponível",
-                        tint = NeonOrange,
+                        tint = StatusWarning,
                         modifier = Modifier.size(22.dp)
                     )
                 }

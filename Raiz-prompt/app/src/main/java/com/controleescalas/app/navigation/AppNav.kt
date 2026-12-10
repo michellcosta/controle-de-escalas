@@ -17,7 +17,6 @@ import androidx.navigation.compose.rememberNavController
 import com.controleescalas.app.data.SessionManager
 import com.controleescalas.app.data.models.SavedSession
 import com.controleescalas.app.data.repositories.BaseRepository
-import com.controleescalas.app.data.repositories.SistemaRepository
 import com.controleescalas.app.ui.screens.*
 import com.controleescalas.app.ui.screens.DriverAppScaffold
 import com.controleescalas.app.ui.viewmodels.DevolucaoViewModel
@@ -51,21 +50,12 @@ sealed class Routes(val route: String) {
     object Main : Routes("main")
     object CreateBase : Routes("create_base")
     object DriverHome : Routes("driver_home")
-    object AdminPanel : Routes("admin_panel")
     object OperationalDashboard : Routes("operational_dashboard")
-    object Scale : Routes("scale_screen")
-    object LocationConfig : Routes("location_config")
-    object UserManagement : Routes("user_management")
-    object QuinzenaList : Routes("quinzena_list")
-    object BaseApproval : Routes("base_approval")
-    object SistemaConfig : Routes("sistema_config")
     object AdminFeedback : Routes("admin_feedback")
-    object SuperAdminFeedback : Routes("superadmin_feedback")
     object SuperAdminApp : Routes("superadmin_app") // ✅ NOVO: App dedicado do Super Admin
     object AdminDevolucoes : Routes("admin_devolucoes")
     object AdminDevolucaoDetalhes : Routes("admin_devolucao_detalhes")
     object Planos : Routes("planos")
-    object Assistente : Routes("assistente")
 }
 
 @Composable
@@ -218,6 +208,8 @@ fun AppNavHost() {
             composable(Routes.CreateBase.route) {
                 val viewModel: CreateBaseViewModel = viewModel()
                 val successMessage by viewModel.success.collectAsState()
+                val criandoBase by viewModel.isLoading.collectAsState()
+                val erroCriarBase by viewModel.error.collectAsState()
                 
                 CreateBaseScreen(
                     onBackClick = {
@@ -227,6 +219,8 @@ fun AppNavHost() {
                         viewModel.createBase(createBaseData)
                     },
                     successMessage = successMessage,
+                    isLoading = criandoBase,
+                    errorMessage = erroCriarBase,
                     onSuccessAcknowledged = {
                         // Navegar de volta para MainScreen
                         navController.navigate(Routes.Main.route) {
@@ -417,58 +411,10 @@ fun AppNavHost() {
                             // Resetar flag SOMENTE após salvar sessão
                             isLoggingOut.value = false
                         }
-                    },
-                    onNavigateToLocationConfig = { navController.navigate(Routes.LocationConfig.route) },
-                    onNavigateToUserManagement = { navController.navigate(Routes.UserManagement.route) }
-                )
-            }
-
-            composable(Routes.AdminPanel.route) {
-                val viewModel: AdminViewModel = viewModel()
-                val isSuperAdmin = currentUserRole.value == "superadmin"
-                var planosHabilitados by remember { mutableStateOf(false) }
-                
-                LaunchedEffect(Unit) {
-                    planosHabilitados = SistemaRepository().getConfiguracao().planosHabilitados
-                }
-                
-                println("🔵 AppNav: Renderizando AdminPanelScreen")
-                println("🔵 AppNav: baseId = ${currentUserBaseId.value}")
-                println("🔵 AppNav: isSuperAdmin = $isSuperAdmin")
-                
-                AdminPanelScreen(
-                    baseId = currentUserBaseId.value ?: "",
-                    isSuperAdmin = isSuperAdmin,
-                    superAdminId = currentUserId.value ?: "",
-                    onEscalaClick = { navController.navigate(Routes.Scale.route) },
-                    onLocationConfigClick = { navController.navigate(Routes.LocationConfig.route) },
-                    onUserManagementClick = { navController.navigate(Routes.UserManagement.route) },
-                    onQuinzenaClick = { navController.navigate(Routes.QuinzenaList.route) },
-                    onDevolucaoClick = { 
-                        println("🔵 AppNav: onDevolucaoClick callback executado!")
-                        println("🔵 AppNav: Botão Devolução clicado, navegando para admin_devolucoes")
-                        println("🔵 AppNav: baseId atual = ${currentUserBaseId.value}")
-                        println("🔵 AppNav: Rota AdminDevolucoes = ${Routes.AdminDevolucoes.route}")
-                        println("🔵 AppNav: navController não é null? ${navController != null}")
-                        try {
-                            val route = Routes.AdminDevolucoes.route
-                            println("🔵 AppNav: Navegando para rota: $route")
-                            navController.navigate(route)
-                            println("✅ AppNav: navController.navigate() chamado com sucesso")
-                        } catch (e: Exception) {
-                            println("❌ AppNav: Erro ao navegar para admin_devolucoes: ${e.message}")
-                            e.printStackTrace()
-                        }
-                    },
-                    onPlanosClick = { navController.navigate(Routes.Planos.route) },
-                    showPlanosButton = planosHabilitados,
-                    onBaseApprovalClick = { navController.navigate(Routes.BaseApproval.route) },
-                    onFeedbackClick = {
-                        navController.navigate(Routes.AdminFeedback.route)
                     }
                 )
             }
-            
+
             // ✅ NOVO: App dedicado do Super Admin
             composable(Routes.SuperAdminApp.route) {
                 SuperAdminAppScaffold(
@@ -552,230 +498,6 @@ fun AppNavHost() {
                             isLoggingOut.value = false
                         }
                     }
-                )
-            }
-            
-            // Manter BaseApproval para compatibilidade (pode ser removido depois)
-            composable(Routes.BaseApproval.route) {
-                BaseApprovalScreen(
-                    superAdminId = currentUserId.value ?: "",
-                    onNavigateToBase = { baseId ->
-                        currentUserBaseId.value = baseId
-                        navController.navigate(Routes.OperationalDashboard.route) {
-                            popUpTo(Routes.BaseApproval.route) { inclusive = false }
-                        }
-                    },
-                    onNavigateToSistemaConfig = {
-                        navController.navigate(Routes.SistemaConfig.route)
-                    },
-                    onBack = {
-                        navController.navigate(Routes.Main.route) {
-                            popUpTo(Routes.BaseApproval.route) { inclusive = true }
-                        }
-                    },
-                    onLogout = {
-                        val userIdToUpdate = currentUserId.value
-                        val baseIdParaSessao = currentUserBaseId.value
-                        isLoggingOut.value = true
-                        currentUserId.value = null
-                        currentUserBaseId.value = null
-                        currentUserRole.value = null
-                        navController.navigate(Routes.AccountSelection.route) {
-                            popUpTo(0) { inclusive = true }
-                        }
-                        scope.launch {
-                            if (userIdToUpdate != null) {
-                                try {
-                                    // Achado 11: 2 leituras diretas em vez de N+1
-                                    val baseIdSalvo2 = baseIdParaSessao
-                                    if (!baseIdSalvo2.isNullOrBlank()) {
-                                        val userDoc = FirebaseFirestore.getInstance()
-                                            .collection("bases")
-                                            .document(baseIdSalvo2)
-                                            .collection("motoristas")
-                                            .document(userIdToUpdate)
-                                            .get()
-                                            .await()
-                                        if (userDoc.exists() && userDoc.getString("papel") == "superadmin") {
-                                            val baseDoc = FirebaseFirestore.getInstance()
-                                                .collection("bases")
-                                                .document(baseIdSalvo2)
-                                                .get()
-                                                .await()
-                                            sessionManager.saveSession(SavedSession(
-                                                userId = userIdToUpdate,
-                                                baseId = baseIdSalvo2,
-                                                baseName = baseDoc.getString("nome") ?: "Transportadora",
-                                                userName = userDoc.getString("nome") ?: "Super Admin",
-                                                userRole = "superadmin"
-                                            ))
-                                        }
-                                    }
-                                } catch (e: Exception) {
-                                    println("❌ AppNav: Erro ao salvar sessão: ${e.message}")
-                                }
-                            }
-                            isLoggingOut.value = false
-                        }
-                    }
-                )
-            }
-
-            composable(Routes.SistemaConfig.route) {
-                SistemaConfigScreen(
-                    superAdminId = currentUserId.value ?: "",
-                    onBack = {
-                        navController.popBackStack()
-                    },
-                    onNavigateToFeedbacks = {
-                        navController.navigate(Routes.SuperAdminFeedback.route)
-                    }
-                )
-            }
-
-            composable(Routes.AdminFeedback.route) {
-                AdminFeedbackScreen(
-                    baseId = currentUserBaseId.value ?: "",
-                    adminId = currentUserId.value ?: "",
-                    onBack = {
-                        navController.popBackStack()
-                    }
-                )
-            }
-            
-            // Rotas de Devolução (Admin)
-            composable(Routes.AdminDevolucoes.route) {
-                println("🔵 [HYP-C] AppNav: AdminDevolucoes route composable registered - route: ${Routes.AdminDevolucoes.route}")
-                println("🔵 AppNav: Renderizando AdminDevolucoesScreen")
-                // Achado 15 da auditoria: VM criado NA ENTRADA DA LISTA — a
-                // tela de detalhes compartilha o MESMO estado (antes cada
-                // composable criava um VM vazio e recarregava tudo do
-                // Firestore a cada navegação)
-                val devolucaoViewModel: DevolucaoViewModel = viewModel(
-                    viewModelStoreOwner = navController.getBackStackEntry(Routes.AdminDevolucoes.route)
-                )
-                val baseIdValue = currentUserBaseId.value ?: ""
-                println("🔵 AppNav: baseId para AdminDevolucoesScreen = '$baseIdValue'")
-                AdminDevolucoesScreen(
-                    baseId = baseIdValue,
-                    onDismiss = { 
-                        println("🔵 AppNav: Voltar de AdminDevolucoesScreen")
-                        navController.popBackStack() 
-                    },
-                    onMotoristaClick = { motoristaId, motoristaNome ->
-                        println("🔵 [HYP-B] AppNav: onMotoristaClick callback received - motoristaId: $motoristaId, nome: $motoristaNome")
-                        println("🔵 [HYP-B] AppNav: navController is null: ${navController == null}")
-                        // Usar apenas motoristaId na rota para evitar problemas com caracteres especiais
-                        val route = "${Routes.AdminDevolucaoDetalhes.route}/$motoristaId"
-                        println("🔵 [HYP-D] AppNav: Route constructed - baseRoute: ${Routes.AdminDevolucaoDetalhes.route}, fullRoute: $route")
-                        println("🔵 [HYP-C] AppNav: About to call navController.navigate()")
-                        try {
-                            navController.navigate(route) {
-                                println("🔵 [HYP-C] AppNav: navigate() lambda executed")
-                            }
-                            println("🔵 [HYP-C] AppNav: navigate() completed without exception")
-                        } catch (e: Exception) {
-                            println("❌ [HYP-C] AppNav: Exception in navigate() - ${e.javaClass.simpleName}: ${e.message}")
-                            e.printStackTrace()
-                        }
-                    },
-                    viewModel = devolucaoViewModel
-                )
-            }
-            
-            composable("${Routes.AdminDevolucaoDetalhes.route}/{motoristaId}") { backStackEntry ->
-                println("🔵 [HYP-E] AppNav: AdminDevolucaoDetalhes composable matched - route: ${backStackEntry.destination.route}")
-                // Achado 15: mesmo VM da lista (escopo da entrada AdminDevolucoes)
-                val devolucaoViewModel: DevolucaoViewModel = viewModel(
-                    viewModelStoreOwner = navController.getBackStackEntry(Routes.AdminDevolucoes.route)
-                )
-                val motoristaId = backStackEntry.arguments?.getString("motoristaId") ?: ""
-                println("🔵 [HYP-E] AppNav: Extracted motoristaId: '$motoristaId' (empty: ${motoristaId.isEmpty()})")
-                // Buscar o nome do motorista a partir do ID
-                var motoristaNome by remember { mutableStateOf("") }
-                LaunchedEffect(motoristaId, currentUserBaseId.value) {
-                    val baseId = currentUserBaseId.value ?: ""
-                    if (motoristaId.isNotEmpty() && baseId.isNotEmpty()) {
-                        val repository = com.controleescalas.app.data.repositories.MotoristaRepository()
-                        val nome = repository.getMotoristaNome(motoristaId, baseId)
-                        motoristaNome = nome ?: "Motorista"
-                    }
-                }
-                println("🔵 [HYP-E] AppNav: About to render AdminDevolucaoDetalhesScreen - motoristaNome: '$motoristaNome', baseId: '${currentUserBaseId.value ?: ""}'")
-                AdminDevolucaoDetalhesScreen(
-                    baseId = currentUserBaseId.value ?: "",
-                    motoristaId = motoristaId,
-                    motoristaNome = motoristaNome,
-                    onDismiss = { navController.popBackStack() },
-                    viewModel = devolucaoViewModel
-                )
-            }
-
-            composable(Routes.SuperAdminFeedback.route) {
-                SuperAdminFeedbackScreen(
-                    superAdminId = currentUserId.value ?: "",
-                    onBack = {
-                        navController.popBackStack()
-                    }
-                )
-            }
-
-            composable(Routes.Planos.route) {
-                PlanosScreen(
-                    baseId = currentUserBaseId.value ?: "",
-                    onBack = { navController.popBackStack() }
-                )
-            }
-
-            composable(Routes.Scale.route) {
-                ScaleScreen(
-                    baseId = currentUserBaseId.value ?: "",
-                    onVoltar = { navController.popBackStack() },
-                    onOpenAssistente = { navController.navigate(Routes.Assistente.route) }
-                )
-            }
-
-            composable(Routes.Assistente.route) {
-                AssistenteScreen(
-                    baseId = currentUserBaseId.value ?: "",
-                    onBack = { navController.popBackStack() }
-                )
-            }
-
-            composable(Routes.LocationConfig.route) {
-                LocationConfigOSMScreen(
-                    baseId = currentUserBaseId.value ?: "",
-                    onVoltar = { navController.popBackStack() }
-                )
-            }
-
-            composable(Routes.UserManagement.route) {
-                val viewModel: com.controleescalas.app.ui.viewmodels.AdminViewModel = viewModel()
-                UserManagementScreen(
-                    navController = navController,
-                    viewModel = viewModel,
-                    baseId = currentUserBaseId.value ?: "",
-                    currentUserId = currentUserId.value ?: ""
-                )
-            }
-
-            composable(Routes.QuinzenaList.route) {
-                QuinzenaListScreen(
-                    baseId = currentUserBaseId.value ?: "",
-                    onBack = { navController.popBackStack() },
-                    onMotoristaClick = { motoristaId ->
-                        navController.navigate("quinzena_motorista/$motoristaId")
-                    }
-                )
-            }
-            composable("quinzena_motorista/{motoristaId}") { backStackEntry ->
-                val motoristaId = backStackEntry.arguments?.getString("motoristaId") ?: ""
-                val quinzenaViewModel: com.controleescalas.app.ui.viewmodels.QuinzenaViewModel = viewModel()
-                DriverQuinzenaScreen(
-                    baseId = currentUserBaseId.value ?: "",
-                    motoristaId = motoristaId,
-                    viewModel = quinzenaViewModel,
-                    onBack = { navController.popBackStack() }
                 )
             }
     }

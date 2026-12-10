@@ -67,6 +67,16 @@ class NotificationApiService {
                     }
                     put("data", dataJson)
                 }
+                // callerId = doc de quem chama: o backend valida authUid + papel
+                // direto no doc — plano B quando o lookup por authUid falha e o
+                // push legítimo do admin voltava 403
+                try {
+                    com.controleescalas.app.MainApp.instance.let { app ->
+                        com.controleescalas.app.data.SessionManager(app)
+                            .getLastActiveSession()?.userId?.takeIf { it.isNotBlank() }
+                    }?.let { put("callerId", it) }
+                } catch (_: Exception) {
+                }
             }
             
             val requestBody = jsonBody.toString().toRequestBody(jsonMediaType)

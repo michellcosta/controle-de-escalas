@@ -1,13 +1,25 @@
 package com.controleescalas.app.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -25,7 +37,6 @@ import com.controleescalas.app.data.models.Onda
 import com.controleescalas.app.data.models.OndaItem
 import com.controleescalas.app.ui.theme.*
 import com.controleescalas.app.utils.ParserEscalaTexto
-import com.controleescalas.app.utils.SomScan
 import com.google.firebase.auth.FirebaseAuth
 import com.controleescalas.app.data.SessionManager
 import kotlinx.coroutines.launch
@@ -47,7 +58,7 @@ fun ColarEscalaDialog(
     baseId: String,
     turno: String,
     motoristas: List<AdminMotoristaCardData>,
-    onAplicar: (List<Onda>) -> Unit,
+    onAplicar: (List<Onda>, String?) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -59,6 +70,25 @@ fun ColarEscalaDialog(
     var analisandoIA by remember { mutableStateOf(false) }
     var erroIA by remember { mutableStateOf<String?>(null) }
     val ocupado = analisandoLocal || analisandoIA
+
+    // Turno citado no texto (ex.: rotas "J8_AM1" = AM1): pode diferir da aba aberta
+    val turnoDetectado = remember(texto) { ParserEscalaTexto.detectarTurno(texto) }
+    val turnoDiferente = turnoDetectado != null && turnoDetectado != turno
+
+    // Entrada da prévia em escada (ondas 1..5), padrão do card de chamada
+    val movimentoLigado = rememberMovimentoLigado()
+    var previaVisivel by remember { mutableStateOf(false) }
+    LaunchedEffect(ondasResultado) { previaVisivel = ondasResultado != null }
+
+    @Composable
+    fun entradaPrevia(escada: Int): EnterTransition {
+        val atraso = if (movimentoLigado) escada * 70 else 0
+        return if (movimentoLigado)
+            slideInVertically(
+                tween(Duracao.Conteudo, delayMillis = atraso, easing = MovEaseOut)
+            ) { it / 4 } + fadeIn(tween(Duracao.Conteudo, delayMillis = atraso, easing = MovEaseOut))
+        else fadeIn(tween(Duracao.Pequeno, easing = MovEaseOut))
+    }
 
     fun analisarLocal() {
         analisandoIA = false
@@ -140,32 +170,18 @@ fun ColarEscalaDialog(
         }
     }
 
-    AlertDialog(
-        onDismissRequest = { if (!ocupado) onDismiss },
-        containerColor = Color.White,
-        shape = RoundedCornerShape(16.dp),
-        title = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text("Colar escala (texto)", color = TextBlack, fontWeight = FontWeight.Bold)
-                    Text(
-                        "Cole a mensagem do WhatsApp do turno $turno",
-                        color = TextGrayLightMode,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-                IconButton(onClick = { if (!ocupado) onDismiss() }) {
-                    Icon(Icons.Default.Close, contentDescription = "Fechar", tint = TextGrayLightMode)
-                }
-            }
-        },
-        text = {
+    DialogoAnimado(
+        onDismiss = onDismiss,
+        titulo = "Colar escala (texto)",
+        subtitulo = "Turno $turno · mensagem do WhatsApp",
+        icone = Icons.Default.ContentPaste,
+        ocupado = ocupado,
+        acaoFechar = { if (!ocupado) onDismiss() },
+        conteudo = {
             Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
+                modifier = Modifier
+                    .heightIn(max = 430.dp)
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 OutlinedTextField(
@@ -174,7 +190,7 @@ fun ColarEscalaDialog(
                     label = { Text("Cole o texto da escala aqui") },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 140.dp, max = 260.dp),
+                        .heightIn(min = 140.dp, max = 220.dp),
                     textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedTextColor = TextBlack,
@@ -189,21 +205,29 @@ fun ColarEscalaDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val interacaoLocal = remember { MutableInteractionSource() }
                     Button(
                         onClick = { analisarLocal() },
                         enabled = texto.isNotBlank() && !ocupado,
+                        interactionSource = interacaoLocal,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MeliBlue,
                             contentColor = Color.White
                         ),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .pressionar(interacaoLocal, habilitado = texto.isNotBlank() && !ocupado)
                     ) {
                         Text("ANALISAR TEXTO", fontWeight = FontWeight.Bold)
                     }
+                    val interacaoIA = remember { MutableInteractionSource() }
                     OutlinedButton(
                         onClick = { analisarIA() },
                         enabled = texto.isNotBlank() && !ocupado,
-                        modifier = Modifier.weight(1f)
+                        interactionSource = interacaoIA,
+                        modifier = Modifier
+                            .weight(1f)
+                            .pressionar(interacaoIA, habilitado = texto.isNotBlank() && !ocupado)
                     ) {
                         if (analisandoIA) {
                             CircularProgressIndicator(
@@ -219,9 +243,13 @@ fun ColarEscalaDialog(
                     }
                 }
 
-                erroIA?.let { erro ->
+                AnimatedVisibility(
+                    visible = erroIA != null,
+                    enter = expandVertically(tween(Duracao.Pequeno, easing = MovEaseOut)) + fadeIn(tween(Duracao.Pequeno)),
+                    exit = shrinkVertically(tween(Duracao.Pequeno)) + fadeOut(tween(Duracao.Pequeno))
+                ) {
                     Text(
-                        erro,
+                        erroIA ?: "",
                         color = StatusError,
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -230,76 +258,133 @@ fun ColarEscalaDialog(
                 ondasResultado?.let { ondas ->
                     val totalItens = ondas.sumOf { it.itens.size }
                     val totalLivres = ondas.sumOf { onda -> onda.itens.count { it.nome.isBlank() } }
-                    Text(
-                        buildString {
-                            append("${ondas.size} ondas · $totalItens itens")
-                            if (totalLivres > 0) append(" · $totalLivres sem motorista definido (LIVRE)")
-                            append(" · via $fonte")
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextGrayLightMode
-                    )
 
-                    // Prévia das ondas
-                    ondas.forEachIndexed { indice, onda ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(LightSurfaceVariant, RoundedCornerShape(10.dp))
-                                .padding(10.dp)
+                    // Resumo em chips
+                    @Composable
+                    fun ChipResumo(rotulo: String, destaque: Boolean = false) {
+                        Surface(
+                            color = if (destaque) MeliBlue.copy(alpha = 0.12f) else LightSurfaceVariant,
+                            shape = RoundedCornerShape(8.dp)
                         ) {
                             Text(
-                                "${onda.nome} · ${onda.itens.size} itens" +
-                                    (if (onda.horario.isNotBlank()) " · ${onda.horario}" else ""),
-                                color = TextBlack,
+                                rotulo,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp
+                                color = if (destaque) MeliBlue else TextGrayLightMode
                             )
-                            onda.itens.forEach { item ->
-                                Text(
-                                    buildString {
-                                        append("${item.vaga.ifBlank { "--" }} · ${item.rota}")
-                                        append(if (item.nome.isNotBlank()) " · ${item.nome}" else " · LIVRE")
-                                        if (!item.nota.isNullOrBlank()) append(" (${item.nota})")
-                                    },
-                                    fontSize = 12.sp,
-                                    color = if (item.nome.isBlank()) TextGrayLightMode else TextBlack,
-                                    modifier = Modifier.padding(top = 2.dp)
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ChipResumo("${ondas.size} ondas", destaque = true)
+                        ChipResumo("$totalItens itens")
+                        if (totalLivres > 0) ChipResumo("$totalLivres LIVRE")
+                        ChipResumo("via $fonte")
+                    }
+
+                    // Texto marcado para outro turno: aplicar troca a aba do admin
+                    AnimatedVisibility(
+                        visible = turnoDiferente,
+                        enter = expandVertically(tween(Duracao.Pequeno, easing = MovEaseOut)) + fadeIn(tween(Duracao.Pequeno)),
+                        exit = shrinkVertically(tween(Duracao.Pequeno)) + fadeOut(tween(Duracao.Pequeno))
+                    ) {
+                        Surface(
+                            color = MeliBlue.copy(alpha = 0.1f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.SwapHoriz, null,
+                                    tint = MeliBlue, modifier = Modifier.size(18.dp)
                                 )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    "Turno do texto: $turnoDetectado — a escala será aplicada no turno $turnoDetectado.",
+                                    color = MeliBlue,
+                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                    }
+
+                    // Prévia das ondas, em escada
+                    ondas.forEachIndexed { indice, onda ->
+                        AnimatedVisibility(
+                            visible = previaVisivel,
+                            enter = entradaPrevia(indice.coerceAtMost(4))
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(LightSurfaceVariant, RoundedCornerShape(10.dp))
+                                    .padding(10.dp)
+                            ) {
+                                Text(
+                                    "${onda.nome} · ${onda.itens.size} itens" +
+                                        (if (onda.horario.isNotBlank()) " · ${onda.horario}" else ""),
+                                    color = TextBlack,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                                onda.itens.forEach { item ->
+                                    Text(
+                                        buildString {
+                                            append("${item.vaga.ifBlank { "--" }} · ${item.rota}")
+                                            append(if (item.nome.isNotBlank()) " · ${item.nome}" else " · LIVRE")
+                                            if (!item.nota.isNullOrBlank()) append(" (${item.nota})")
+                                        },
+                                        fontSize = 12.sp,
+                                        color = if (item.nome.isBlank()) TextGrayLightMode else TextBlack,
+                                        modifier = Modifier.padding(top = 2.dp)
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
                 Text(
-                    "Aplicar substitui as ondas de $turno. Motoristas são vinculados pelo nome; " +
+                    "Aplicar substitui as ondas do turno. Motoristas são vinculados pelo nome; " +
                         "sem vínculo, a rota fica LIVRE para você completar.",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextGrayLightMode
                 )
             }
         },
-        confirmButton = {
+        acoes = {
+            TextButton(
+                onClick = { if (!ocupado) onDismiss() }
+            ) {
+                Text("CANCELAR", color = TextGrayLightMode)
+            }
+            val interacaoAplicar = remember { MutableInteractionSource() }
+            val podeAplicar = ondasResultado != null && ondasResultado!!.any { it.itens.isNotEmpty() }
             Button(
                 onClick = {
                     ondasResultado?.let { ondas ->
-                        onAplicar(ondas)
-                        SomScan.sucesso(context)
+                        onAplicar(ondas, turnoDetectado)
                     }
                     onDismiss()
                 },
-                enabled = ondasResultado != null && ondasResultado!!.any { it.itens.isNotEmpty() },
+                enabled = podeAplicar,
+                interactionSource = interacaoAplicar,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MeliBlue,
                     contentColor = Color.White
-                )
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .pressionar(interacaoAplicar, habilitado = podeAplicar)
             ) {
                 Text("APLICAR", fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = { if (!ocupado) onDismiss() }) {
-                Text("CANCELAR", color = TextGrayLightMode)
             }
         }
     )

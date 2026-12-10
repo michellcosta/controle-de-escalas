@@ -1,18 +1,11 @@
 package com.controleescalas.app.ui.screens
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
-import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -20,52 +13,39 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import com.controleescalas.app.data.FirebaseManager
 import com.controleescalas.app.ui.components.*
-import com.controleescalas.app.ui.components.AppTopBar
 import com.controleescalas.app.ui.theme.*
-import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.launch
-import com.controleescalas.app.ui.viewmodels.AdminViewModel
-import com.controleescalas.app.data.models.AdminMotoristaCardData
+import kotlinx.coroutines.tasks.await
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Aba "Mais" do administrador, no mesmo estilo do Perfil do motorista:
+ * cartão de perfil no topo e grupos de opções.
+ */
 @Composable
 fun AdminPanelScreen(
     baseId: String,
-    isSuperAdmin: Boolean = false,
-    superAdminId: String = "",
-    onEscalaClick: () -> Unit,
+    userId: String = "",
+    userRole: String = "",
+    onEscalaClick: () -> Unit = {},
     onLocationConfigClick: () -> Unit,
     onUserManagementClick: () -> Unit,
     onQuinzenaClick: () -> Unit,
     onDevolucaoClick: () -> Unit,
     onPlanosClick: () -> Unit = {},
     showPlanosButton: Boolean = false,
-    onBaseApprovalClick: () -> Unit = {},
     onFeedbackClick: () -> Unit = {},
-    onLogout: () -> Unit = {},
-    viewModel: AdminViewModel = viewModel()
+    onLogout: () -> Unit = {}
 ) {
-    // Log para verificar se o callback foi passado
-    LaunchedEffect(Unit) {
-        println("🔴 AdminPanelScreen: Componente renderizado")
-        println("🔴 AdminPanelScreen: onDevolucaoClick foi passado? ${onDevolucaoClick != {}}")
-    }
-    val isLoading by viewModel.isLoading.collectAsState()
-    val error by viewModel.error.collectAsState()
-    val message by viewModel.message.collectAsState()
-
-    val context = LocalContext.current
-
-    // Estados para controlar os diálogos
     var showSobreApp by remember { mutableStateOf(false) }
     var showAjuda by remember { mutableStateOf(false) }
     var showTermos by remember { mutableStateOf(false) }
     var showNotificationSettings by remember { mutableStateOf(false) }
     var showTurnosDialog by remember { mutableStateOf(false) }
+    var confirmarSaida by remember { mutableStateOf(false) }
 
     // Turnos cadastrados da base (dirigem Operação e Disponibilidade)
     val escopo = rememberCoroutineScope()
@@ -75,153 +55,112 @@ fun AdminPanelScreen(
         turnosDaBase = configRepository.getTurnosBase(baseId)
     }
 
+    // Perfil: 2 leituras diretas (base e o próprio usuário)
+    var nome by remember { mutableStateOf<String?>(null) }
+    var nomeBase by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(baseId, userId) {
+        if (baseId.isBlank()) return@LaunchedEffect
+        try {
+            val fs = FirebaseManager.firestore
+            nomeBase = fs.collection("bases").document(baseId).get().await().getString("nome")
+            if (userId.isNotBlank()) {
+                nome = fs.collection("bases").document(baseId).collection("motoristas")
+                    .document(userId).get().await().getString("nome")
+            }
+        } catch (e: Exception) {
+            println("⚠️ AdminPanel: perfil indisponível: ${e.message}")
+        }
+    }
+
+    val selo = when (userRole) {
+        "auxiliar" -> "Auxiliar"
+        "superadmin" -> "Super Admin"
+        else -> "Administrador"
+    }
+    val resumoTurnos = when (turnosDaBase.size) {
+        0 -> "Nenhum turno cadastrado"
+        else -> turnosDaBase.joinToString(" · ")
+    }
+
     Scaffold(
         containerColor = Color.Transparent,
-        topBar = {
-            AppTopBar(
-                title = "Configurações"
-            )
-        }
+        topBar = { AppTopBar(title = "Mais") }
     ) { paddingValues ->
-        PremiumBackground(modifier = Modifier.fillMaxSize()) {
+        PremiumBackground(
+            modifier = Modifier.fillMaxSize().padding(top = paddingValues.calculateTopPadding()),
+            faixaAmarela = true
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = paddingValues.calculateTopPadding())
                     .verticalScroll(rememberScrollState())
-                    .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 180.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(
+                        start = 16.dp, top = 16.dp, end = 16.dp,
+                        bottom = 24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                    ),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Carregamento discreto no topo (não empurra o menu para baixo)
-                if (isLoading) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        CircularProgressIndicator(
-                            color = MeliBlue,
-                            modifier = Modifier.size(24.dp)
-                        )
+                CartaoPerfil(
+                    nome = nome?.takeIf { it.isNotBlank() } ?: selo,
+                    selo = selo,
+                    detalhe = nomeBase?.let { "Base $it" }
+                )
+
+                GrupoOpcoes(titulo = "Minha base") {
+                    LinhaOpcao(Icons.Default.Groups, "Equipe e motoristas", "Cadastrar, editar e trocar PIN", onUserManagementClick)
+                    DivisoriaOpcao()
+                    LinhaOpcao(Icons.Default.Schedule, "Turnos da base", resumoTurnos, { showTurnosDialog = true })
+                    DivisoriaOpcao()
+                    LinhaOpcao(Icons.Default.LocationOn, "Local do galpão", "Onde fica a base e o estacionamento", onLocationConfigClick)
+                }
+
+                GrupoOpcoes(titulo = "Acompanhamento") {
+                    LinhaOpcao(Icons.Default.CalendarMonth, "Quinzena", "Turnos trabalhados por motorista", onQuinzenaClick)
+                    DivisoriaOpcao()
+                    LinhaOpcao(Icons.Default.Inventory2, "Devoluções", "Pacotes devolvidos pelos motoristas", onDevolucaoClick)
+                }
+
+                GrupoOpcoes(titulo = "Ajustes") {
+                    LinhaOpcao(Icons.Default.NotificationsActive, "Notificações", "O que avisar neste celular", { showNotificationSettings = true })
+                    if (showPlanosButton) {
+                        DivisoriaOpcao()
+                        LinhaOpcao(Icons.Default.Star, "Planos e assinatura", null, onPlanosClick)
                     }
                 }
 
-                SectionHeader(title = "Geral")
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                GrupoOpcoes(titulo = "Ajuda") {
+                    LinhaOpcao(Icons.AutoMirrored.Filled.HelpOutline, "Central de ajuda", "Como usar o app", { showAjuda = true })
+                    DivisoriaOpcao()
+                    LinhaOpcao(Icons.Default.Forum, "Enviar sugestão", "Fale com quem faz o app", onFeedbackClick)
+                    DivisoriaOpcao()
+                    LinhaOpcao(Icons.Default.Info, "Sobre o app", "Versão e atualização", { showSobreApp = true })
+                    DivisoriaOpcao()
+                    LinhaOpcao(Icons.Default.Description, "Termos de uso", null, { showTermos = true })
+                }
+
+                AppCard(modifier = Modifier.fillMaxWidth(), onClick = { confirmarSaida = true }) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null, tint = StatusError, modifier = Modifier.size(22.dp))
+                        Spacer(Modifier.width(14.dp))
+                        Text("Sair da conta", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = StatusError)
+                    }
+                }
+
+                Text(
+                    "Versão ${com.controleescalas.app.BuildConfig.VERSION_NAME}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextGrayLightMode,
+                    textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth()
-                ) {
-                    AppMenuItem(
-                        text = "Local",
-                        icon = Icons.Default.LocationOn,
-                        onClick = onLocationConfigClick,
-                        modifier = Modifier.weight(1f)
-                    )
-                    AppMenuItem(
-                        text = "Quinzena",
-                        icon = Icons.Default.DateRange,
-                        onClick = onQuinzenaClick,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                AppMenuItem(
-                    text = "Turnos da Base",
-                    icon = Icons.Default.Schedule,
-                    onClick = { showTurnosDialog = true }
                 )
-                AppMenuItem(
-                    text = "Devolução",
-                    icon = Icons.Default.Inventory2,
-                    onClick = onDevolucaoClick
-                )
-                if (showPlanosButton) {
-                    AppMenuItem(
-                        text = "Planos e Assinatura",
-                        icon = Icons.Default.Star,
-                        onClick = onPlanosClick
-                    )
-                }
-                AppMenuItem(
-                    text = "Notificações",
-                    icon = Icons.Default.Notifications,
-                    onClick = { showNotificationSettings = true }
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-                SectionHeader(title = "Gestão")
-                AppMenuItem(
-                    text = "Gerenciar Equipe e Motoristas",
-                    icon = Icons.Default.Person,
-                    onClick = onUserManagementClick
-                )
-                if (isSuperAdmin) {
-                    AppMenuItem(
-                        text = "Aprovar Transportadoras",
-                        icon = Icons.Default.CheckCircle,
-                        onClick = onBaseApprovalClick
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-                SectionHeader(title = "Ajuda e Suporte")
-                AppMenuItem("Sobre o App", Icons.Default.Info, { showSobreApp = true })
-                AppMenuItem("Ajuda", Icons.Default.Help, { showAjuda = true })
-                AppMenuItem("Termos de Uso", Icons.Default.Description, { showTermos = true })
-                AppMenuItem("Enviar Feedback", Icons.Default.Feedback, onFeedbackClick)
-
-                Spacer(modifier = Modifier.height(8.dp))
-                SectionHeader(title = "Conta")
-                AppMenuItem(
-                    text = "Sair da Conta",
-                    icon = Icons.AutoMirrored.Filled.ExitToApp,
-                    onClick = onLogout,
-                    iconTint = Color(0xFFEF4444),
-                    textColor = Color(0xFFEF4444)
-                )
-
-                // Feedback Message
-                message?.let { msg ->
-                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        Snackbar(
-                            containerColor = MeliBlue,
-                            contentColor = Color.Black
-                        ) {
-                            Text(msg)
-                        }
-                    }
-                    LaunchedEffect(msg) {
-                        viewModel.clearMessages()
-                    }
-                }
-                
-                error?.let { msg ->
-                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        Snackbar(
-                            containerColor = MaterialTheme.colorScheme.error,
-                            contentColor = Color.White
-                        ) {
-                            Text(msg)
-                        }
-                    }
-                    LaunchedEffect(msg) {
-                        viewModel.clearMessages()
-                    }
-                }
             }
         }
     }
 
-    // Diálogos
-    if (showSobreApp) {
-        AdminSobreAppDialog(onDismiss = { showSobreApp = false })
-    }
-    if (showAjuda) {
-        AdminAjudaDialog(onDismiss = { showAjuda = false })
-    }
-    if (showTermos) {
-        AdminTermosDialog(onDismiss = { showTermos = false })
-    }
+    if (showSobreApp) AdminSobreAppDialog(onDismiss = { showSobreApp = false })
+    if (showAjuda) AdminAjudaDialog(onDismiss = { showAjuda = false })
+    if (showTermos) AdminTermosDialog(onDismiss = { showTermos = false })
 
-    // Editor de Turnos da Base
     if (showTurnosDialog) {
         TurnosDaBaseDialog(
             baseId = baseId,
@@ -236,11 +175,27 @@ fun AdminPanelScreen(
         )
     }
 
-    // Tela de configurações de notificações
-    if (showNotificationSettings) {
-        AdminNotificationSettingsScreen(
-            onBack = { showNotificationSettings = false }
+    if (confirmarSaida) {
+        AlertDialog(
+            onDismissRequest = { confirmarSaida = false },
+            title = { Text("Sair da conta?") },
+            text = { Text("Você vai precisar do telefone e do PIN para entrar de novo.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmarSaida = false
+                    onLogout()
+                }) { Text("Sair", color = StatusError, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmarSaida = false }) { Text("Cancelar", color = MeliBlue) }
+            },
+            containerColor = Color.White
         )
+    }
+
+    // Tela de configurações de notificações (por cima da aba)
+    if (showNotificationSettings) {
+        AdminNotificationSettingsScreen(onBack = { showNotificationSettings = false })
     }
 }
 
@@ -321,7 +276,7 @@ fun TurnosDaBaseDialog(
                                 Icon(
                                     Icons.Default.Check,
                                     contentDescription = "Confirmar renomear",
-                                    tint = NeonGreen
+                                    tint = MeliBlue
                                 )
                             }
                             IconButton(onClick = { editandoIndex = -1 }) {

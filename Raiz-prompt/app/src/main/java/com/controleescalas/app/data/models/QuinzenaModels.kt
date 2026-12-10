@@ -19,7 +19,8 @@ data class QuinzenaMotorista(
  */
 data class QuinzenaDetalhes(
     val diasTrabalhados: Int = 0,
-    val datas: List<String> = emptyList()  // Lista de datas trabalhadas (formato: "dd/MM/yyyy")
+    val datas: List<String> = emptyList(),  // Uma entrada por turno trabalhado ("dd/MM/yyyy"; repete se trabalhou mais de um turno no dia)
+    val registros: List<String> = emptyList()  // Chaves "dd/MM/yyyy|TURNO" já contadas: o mesmo turno não conta duas vezes
 )
 
 /**

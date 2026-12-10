@@ -1,599 +1,298 @@
 package com.controleescalas.app.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.controleescalas.app.data.FirebaseManager
 import com.controleescalas.app.data.models.Base
-import com.controleescalas.app.data.models.AcaoHistorico
-import com.controleescalas.app.data.repositories.BaseRepository
-import com.controleescalas.app.data.repositories.HistoricoRepository
-import com.controleescalas.app.ui.components.AppTopBar
+import com.controleescalas.app.ui.components.AppButton
 import com.controleescalas.app.ui.components.AppCard
-import com.controleescalas.app.ui.components.SectionHeader
+import com.controleescalas.app.ui.components.CampoAcesso
 import com.controleescalas.app.ui.theme.*
-import kotlinx.coroutines.launch
+import com.google.firebase.firestore.AggregateSource
 import kotlinx.coroutines.tasks.await
 import java.text.SimpleDateFormat
 import java.util.*
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Detalhes de uma transportadora. As ações (aprovar, rejeitar, excluir, editar)
+ * chegam por callback e passam pelo mesmo ViewModel da lista.
+ * Os números usam contagem no servidor: 1 leitura cada, sem baixar os documentos.
+ */
 @Composable
 fun SuperAdminBaseDetalhesScreen(
-    baseId: String,
-    superAdminId: String,
-    onBack: () -> Unit,
-    onNavigateToBase: (String) -> Unit
+    base: Base,
+    processando: Boolean,
+    onEntrar: () -> Unit,
+    onAprovar: () -> Unit,
+    onRejeitar: () -> Unit,
+    onExcluir: () -> Unit,
+    onEditar: (nome: String, transportadora: String) -> Unit,
+    espacoInferior: Dp = 0.dp
 ) {
-    val baseRepository = BaseRepository()
-    val historicoRepository = HistoricoRepository()
-    val scope = rememberCoroutineScope()
-    val firestore = FirebaseManager.firestore
-    
-    var base by remember { mutableStateOf<Base?>(null) }
-    var isLoading by remember { mutableStateOf(true) }
-    var showEditDialog by remember { mutableStateOf(false) }
-    var showPlanoDialog by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf<String?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-    
-    // Estatísticas
-    var totalMotoristas by remember { mutableStateOf(0) }
-    var totalAdmins by remember { mutableStateOf(0) }
-    var escalasHoje by remember { mutableStateOf(0) }
-    var escalasEsteMes by remember { mutableStateOf(0) }
-    
-    // Carregar dados da base
-    LaunchedEffect(baseId) {
-        scope.launch {
-            try {
-                isLoading = true
-                base = baseRepository.getBase(baseId)
-                
-                if (base != null) {
-                    // Contar motoristas
-                    val motoristasSnapshot = firestore
-                        .collection("bases")
-                        .document(baseId)
-                        .collection("motoristas")
-                        .whereEqualTo("ativo", true)
-                        .get()
-                        .await()
-                    totalMotoristas = motoristasSnapshot.size()
-                    
-                    // Contar admins
-                    val adminsSnapshot = firestore
-                        .collection("bases")
-                        .document(baseId)
-                        .collection("motoristas")
-                        .whereEqualTo("papel", "admin")
-                        .whereEqualTo("ativo", true)
-                        .get()
-                        .await()
-                    totalAdmins = adminsSnapshot.size()
-                    
-                    // Contar escalas de hoje
-                    val hoje = Calendar.getInstance()
-                    val dataHoje = String.format("%04d-%02d-%02d", hoje.get(Calendar.YEAR), hoje.get(Calendar.MONTH) + 1, hoje.get(Calendar.DAY_OF_MONTH))
-                    val escalasHojeSnapshot = firestore
-                        .collection("bases")
-                        .document(baseId)
-                        .collection("escalas")
-                        .whereEqualTo("data", dataHoje)
-                        .get()
-                        .await()
-                    escalasHoje = escalasHojeSnapshot.size()
-                    
-                    // Contar escalas deste mês
-                    val inicioMes = String.format("%04d-%02d-01", hoje.get(Calendar.YEAR), hoje.get(Calendar.MONTH) + 1)
-                    val escalasMesSnapshot = firestore
-                        .collection("bases")
-                        .document(baseId)
-                        .collection("escalas")
-                        .whereGreaterThanOrEqualTo("data", inicioMes)
-                        .get()
-                        .await()
-                    escalasEsteMes = escalasMesSnapshot.size()
+    var motoristas by remember(base.id) { mutableStateOf<Long?>(null) }
+    var admins by remember(base.id) { mutableStateOf<Long?>(null) }
+    var editar by remember { mutableStateOf(false) }
+    var confirmarRejeicao by remember { mutableStateOf(false) }
+    var confirmarExclusao by remember { mutableStateOf(false) }
+
+    val pendente = base.statusAprovacao == "pendente"
+
+    LaunchedEffect(base.id) {
+        try {
+            val equipe = FirebaseManager.firestore.collection("bases").document(base.id)
+                .collection("motoristas").whereEqualTo("ativo", true)
+            motoristas = equipe.whereEqualTo("papel", "motorista").count().get(AggregateSource.SERVER).await().count
+            admins = equipe.whereIn("papel", listOf("admin", "auxiliar")).count().get(AggregateSource.SERVER).await().count
+        } catch (e: Exception) {
+            println("⚠️ Detalhes da base: contagem indisponível: ${e.message}")
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + espacoInferior),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // Cabeçalho
+        AppCard(modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    AvatarBase(base.nome, if (pendente) StatusAmber.copy(alpha = 0.18f) else MeliYellow)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            base.nome,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = TextBlack,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(base.transportadora, style = MaterialTheme.typography.bodyMedium, color = TextGrayLightMode)
+                    }
+                    Selo(
+                        if (pendente) "Pendente" else "Ativa",
+                        if (pendente) StatusAmber else NeonGreen
+                    )
                 }
-            } catch (e: Exception) {
-                error = "Erro ao carregar dados: ${e.message}"
-            } finally {
-                isLoading = false
+                Text(
+                    "Cadastrada em " + SimpleDateFormat("dd/MM/yyyy 'às' HH:mm", Locale("pt", "BR")).format(Date(base.criadoEm)),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextGrayLightMode
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Contagem("Motoristas", motoristas, Modifier.weight(1f))
+                    Contagem("Admins e auxiliares", admins, Modifier.weight(1f))
+                }
             }
         }
-    }
-    
-    // Limpar mensagens
-    LaunchedEffect(message) {
-        if (message != null) {
-            kotlinx.coroutines.delay(3000)
-            message = null
-        }
-    }
-    LaunchedEffect(error) {
-        if (error != null) {
-            kotlinx.coroutines.delay(5000)
-            error = null
-        }
-    }
-    
-    Scaffold(
-        topBar = {
-            AppTopBar(
-                title = "Detalhes da Transportadora",
-                navigationIcon = Icons.AutoMirrored.Filled.ArrowBack,
-                onNavigationClick = onBack
-            )
-        },
-        containerColor = Color.White
-    ) { paddingValues ->
-        if (isLoading) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(paddingValues),
-                contentAlignment = Alignment.Center
-            ) {
-                CircularProgressIndicator(color = MeliBlue)
-            }
-        } else if (base == null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(paddingValues),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("Transportadora não encontrada", color = TextGrayLightMode)
+
+        if (pendente) {
+            AppCard(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Aprovação", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = TextBlack)
+                    Text(
+                        "Ao aprovar, o administrador já consegue entrar e cadastrar os motoristas.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextGrayLightMode
+                    )
+                    AppButton(
+                        text = "Aprovar transportadora",
+                        onClick = onAprovar,
+                        isLoading = processando,
+                        enabled = !processando,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedButton(
+                        onClick = { confirmarRejeicao = true },
+                        enabled = !processando,
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusError)
+                    ) { Text("Rejeitar", fontWeight = FontWeight.SemiBold) }
+                }
             }
         } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(paddingValues)
-                    .padding(16.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                // Informações básicas
-                SectionHeader(title = "Informações Básicas")
-                AppCard {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        InfoRow("Nome", base!!.nome)
-                        InfoRow("Transportadora", base!!.transportadora)
-                        InfoRow("Status", base!!.statusAprovacao.replaceFirstChar { it.uppercaseChar() })
-                        base!!.plano?.let { 
-                            InfoRow("Plano", it.replaceFirstChar { it.uppercaseChar() }) 
-                        }
-                        InfoRow(
-                            "Criada em",
-                            SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault())
-                                .format(Date(base!!.criadoEm))
-                        )
-                    }
-                }
-                
-                // Estatísticas
-                SectionHeader(title = "Estatísticas")
-                AppCard {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            StatItem("Motoristas", totalMotoristas.toString(), MeliBlue)
-                            StatItem("Admins", totalAdmins.toString(), MeliBlue)
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            StatItem("Escalas Hoje", escalasHoje.toString(), NeonOrange)
-                            StatItem("Escalas Este Mês", escalasEsteMes.toString(), NeonPurple)
-                        }
-                    }
-                }
-                
-                // Aprovar/Rejeitar (apenas para bases pendentes)
-                if (base!!.statusAprovacao == "pendente") {
-                    SectionHeader(title = "Aprovação")
-                    AppCard {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Button(
-                                onClick = {
-                                    scope.launch {
-                                        try {
-                                            val ok = baseRepository.aprovarBase(baseId, superAdminId)
-                                            if (ok) {
-                                                base = base!!.copy(statusAprovacao = "ativa")
-                                                historicoRepository.registrarAcao(
-                                                    AcaoHistorico(
-                                                        tipo = "aprovacao",
-                                                        baseId = baseId,
-                                                        baseNome = base!!.nome,
-                                                        superAdminId = superAdminId,
-                                                        descricao = "Transportadora '${base!!.nome}' aprovada",
-                                                        data = System.currentTimeMillis()
-                                                    )
-                                                )
-                                                message = "Transportadora aprovada!"
-                                            } else {
-                                                error = "Erro ao aprovar"
-                                            }
-                                        } catch (e: Exception) {
-                                            error = "Erro: ${e.message}"
-                                        }
-                                    }
-                                },
-                                modifier = Modifier.weight(1f),
-                                colors = ButtonDefaults.buttonColors(containerColor = MeliBlue)
-                            ) {
-                                Icon(Icons.Default.CheckCircle, null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Aprovar")
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    scope.launch {
-                                        try {
-                                            val ok = baseRepository.rejeitarBase(baseId, superAdminId)
-                                            if (ok) {
-                                                message = "Transportadora rejeitada"
-                                                onBack()
-                                            } else {
-                                                error = "Erro ao rejeitar"
-                                            }
-                                        } catch (e: Exception) {
-                                            error = "Erro: ${e.message}"
-                                        }
-                                    }
-                                },
-                                modifier = Modifier.weight(1f),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFEF4444))
-                            ) {
-                                Icon(Icons.Default.Cancel, null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Rejeitar")
-                            }
-                        }
-                    }
-                }
-                
-                // Ações
-                SectionHeader(title = "Ações")
-                AppCard {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Button(
-                            onClick = { showEditDialog = true },
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(containerColor = MeliBlue)
-                        ) {
-                            Icon(Icons.Default.Edit, null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Editar Informações")
-                        }
-                        
-                        Button(
-                            onClick = { showPlanoDialog = true },
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(containerColor = NeonPurple)
-                        ) {
-                            Icon(Icons.Default.CreditCard, null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Gerenciar Plano")
-                        }
-                        
-                        if (base!!.statusAprovacao == "ativa") {
-                            OutlinedButton(
-                                onClick = { onNavigateToBase(baseId) },
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MeliBlue)
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.Login, null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Entrar na Transportadora")
-                            }
-                        }
+            AppButton(
+                text = "Entrar como administrador",
+                onClick = onEntrar,
+                icon = Icons.AutoMirrored.Filled.Login,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = Color.White,
+            shadowElevation = 2.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column {
+                LinhaAcao(Icons.Default.Edit, "Editar nome", TextBlack, MeliBlue, enabled = !processando) { editar = true }
+                if (!pendente) {
+                    HorizontalDivider(color = CardBorderLight, modifier = Modifier.padding(start = 70.dp))
+                    LinhaAcao(Icons.Default.DeleteOutline, "Excluir transportadora", StatusError, StatusError, enabled = !processando) {
+                        confirmarExclusao = true
                     }
                 }
             }
         }
     }
-    
-    // Diálogo de edição
-    if (showEditDialog && base != null) {
-        EditBaseDialog(
-            base = base!!,
-            onDismiss = { showEditDialog = false },
-            onSave = { nome, transportadora, corTema ->
-                scope.launch {
-                    try {
-                        val firestore = FirebaseManager.firestore
-                        firestore.collection("bases").document(baseId).update(
-                            mapOf(
-                                "nome" to nome,
-                                "transportadora" to transportadora,
-                                "corTema" to corTema
-                            )
-                        ).await()
-                        
-                        base = base!!.copy(
-                            nome = nome,
-                            transportadora = transportadora,
-                            corTema = corTema
-                        )
-                        
-                        // ✅ Registrar ação no histórico
-                        historicoRepository.registrarAcao(
-                            AcaoHistorico(
-                                tipo = "edicao",
-                                baseId = baseId,
-                                baseNome = nome,
-                                superAdminId = superAdminId,
-                                descricao = "Informações da transportadora '${nome}' editadas",
-                                data = System.currentTimeMillis()
-                            )
-                        )
-                        
-                        message = "Informações atualizadas com sucesso!"
-                        showEditDialog = false
-                    } catch (e: Exception) {
-                        error = "Erro ao atualizar: ${e.message}"
-                    }
-                }
+
+    if (editar) {
+        EditarBaseDialog(
+            base = base,
+            onCancelar = { editar = false },
+            onSalvar = { nome, transportadora ->
+                editar = false
+                onEditar(nome, transportadora)
             }
         )
     }
-    
-    // Diálogo de plano
-    if (showPlanoDialog && base != null) {
-        GerenciarPlanoDialog(
-            base = base!!,
-            onDismiss = { showPlanoDialog = false },
-            onSave = { plano ->
-                scope.launch {
-                    try {
-                        val firestore = FirebaseManager.firestore
-                        val updates = mutableMapOf<String, Any>("plano" to plano)
-                        
-                        if (plano == "trial") {
-                            val agora = System.currentTimeMillis()
-                            val fimTrial = agora + (30L * 24 * 60 * 60 * 1000) // 30 dias
-                            updates["dataInicioTrial"] = agora
-                            updates["dataFimTrial"] = fimTrial
-                        }
-                        
-                        firestore.collection("bases").document(baseId).update(updates).await()
-                        base = base!!.copy(plano = plano)
-                        
-                        // ✅ Registrar ação no histórico
-                        historicoRepository.registrarAcao(
-                            AcaoHistorico(
-                                tipo = "edicao",
-                                baseId = baseId,
-                                baseNome = base!!.nome,
-                                superAdminId = superAdminId,
-                                descricao = "Plano da transportadora '${base!!.nome}' alterado para $plano",
-                                data = System.currentTimeMillis()
-                            )
-                        )
-                        
-                        message = "Plano atualizado com sucesso!"
-                        showPlanoDialog = false
-                    } catch (e: Exception) {
-                        error = "Erro ao atualizar plano: ${e.message}"
-                    }
-                }
-            }
+
+    if (confirmarRejeicao) {
+        ConfirmarRejeicaoDialog(
+            nome = base.nome,
+            onConfirmar = {
+                confirmarRejeicao = false
+                onRejeitar()
+            },
+            onCancelar = { confirmarRejeicao = false }
         )
     }
-    
-    // Mensagens
-    message?.let { msg ->
-        Snackbar(
-            modifier = Modifier.padding(16.dp),
-            containerColor = MeliBlue,
-            contentColor = Color.Black
-        ) {
-            Text(msg)
-        }
-    }
-    
-    error?.let { err ->
-        Snackbar(
-            modifier = Modifier.padding(16.dp),
-            containerColor = Color(0xFFEF4444),
-            contentColor = Color.White
-        ) {
-            Text(err)
-        }
+
+    if (confirmarExclusao) {
+        AlertDialog(
+            onDismissRequest = { confirmarExclusao = false },
+            title = { Text("Excluir ${base.nome}?") },
+            text = {
+                Text("A base, os motoristas, as escalas e o histórico dela serão apagados. Ninguém dessa base conseguirá entrar de novo. Não dá para desfazer.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmarExclusao = false
+                    onExcluir()
+                }) { Text("Excluir", color = StatusError, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmarExclusao = false }) { Text("Cancelar", color = MeliBlue) }
+            },
+            containerColor = Color.White
+        )
     }
 }
 
 @Composable
-fun InfoRow(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween
+private fun Selo(texto: String, cor: Color) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(cor.copy(alpha = 0.14f))
+            .padding(horizontal = 10.dp, vertical = 3.dp)
+    ) {
+        Text(texto, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = cor)
+    }
+}
+
+@Composable
+private fun Contagem(rotulo: String, valor: Long?, modifier: Modifier) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(LightSurfaceVariant)
+            .padding(vertical = 10.dp, horizontal = 12.dp)
     ) {
         Text(
-            label, 
-            color = TextGrayLightMode, 
-            style = MaterialTheme.typography.bodyMedium,
-            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            value, 
-            color = TextBlack, 
-            style = MaterialTheme.typography.bodyMedium, 
+            valor?.toString() ?: "–",
+            style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
-            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+            color = TextBlack
         )
+        Text(rotulo, style = MaterialTheme.typography.bodySmall, color = TextGrayLightMode, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
-fun StatItem(label: String, value: String, color: Color) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            value, 
-            style = MaterialTheme.typography.headlineMedium, 
-            color = color, 
-            fontWeight = FontWeight.Bold
-        )
-        Text(
-            label, 
-            style = MaterialTheme.typography.bodySmall, 
-            color = TextGrayLightMode,
-            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-@Composable
-fun EditBaseDialog(
-    base: Base,
-    onDismiss: () -> Unit,
-    onSave: (String, String, String) -> Unit
+private fun LinhaAcao(
+    icone: ImageVector,
+    titulo: String,
+    corTexto: Color,
+    corIcone: Color,
+    enabled: Boolean,
+    onClick: () -> Unit
 ) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+    ) {
+        Box(
+            modifier = Modifier.size(40.dp).clip(RoundedCornerShape(50)).background(LightSurfaceVariant),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icone, contentDescription = null, tint = corIcone, modifier = Modifier.size(22.dp))
+        }
+        Spacer(Modifier.width(14.dp))
+        Text(titulo, style = MaterialTheme.typography.bodyLarge, color = corTexto, modifier = Modifier.weight(1f))
+        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = TextGrayLightMode, modifier = Modifier.size(22.dp))
+    }
+}
+
+@Composable
+private fun EditarBaseDialog(base: Base, onCancelar: () -> Unit, onSalvar: (String, String) -> Unit) {
     var nome by remember { mutableStateOf(base.nome) }
     var transportadora by remember { mutableStateOf(base.transportadora) }
-    var corTema by remember { mutableStateOf(base.corTema) }
-    
+    val valido = nome.isNotBlank() && transportadora.isNotBlank()
+
     AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Editar Transportadora", color = TextBlack) },
+        onDismissRequest = onCancelar,
+        title = { Text("Editar nome") },
         text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                OutlinedTextField(
-                    value = nome,
-                    onValueChange = { nome = it },
-                    label = { Text("Nome", color = TextGrayLightMode) },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = TextBlack,
-                        unfocusedTextColor = TextBlack,
-                        focusedBorderColor = MeliBlue
-                    )
-                )
-                OutlinedTextField(
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                CampoAcesso(
                     value = transportadora,
                     onValueChange = { transportadora = it },
-                    label = { Text("Transportadora", color = TextGrayLightMode) },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = TextBlack,
-                        unfocusedTextColor = TextBlack,
-                        focusedBorderColor = MeliBlue
-                    )
+                    label = "Nome da transportadora",
+                    icone = Icons.Default.Business
                 )
-                OutlinedTextField(
-                    value = corTema,
-                    onValueChange = { corTema = it },
-                    label = { Text("Cor do Tema (hex)", color = TextGrayLightMode) },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = TextBlack,
-                        unfocusedTextColor = TextBlack,
-                        focusedBorderColor = MeliBlue
-                    )
+                CampoAcesso(
+                    value = nome,
+                    onValueChange = { nome = it },
+                    label = "Nome da base",
+                    icone = Icons.Default.Place
                 )
             }
         },
         confirmButton = {
-            Button(
-                onClick = { onSave(nome, transportadora, corTema) },
-                colors = ButtonDefaults.buttonColors(containerColor = MeliBlue)
-            ) {
-                Text("Salvar", color = Color.Black)
+            TextButton(onClick = { onSalvar(nome.trim(), transportadora.trim()) }, enabled = valido) {
+                Text("Salvar", color = if (valido) MeliBlue else TextGrayLightMode, fontWeight = FontWeight.SemiBold)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancelar", color = TextGrayLightMode)
-            }
+            TextButton(onClick = onCancelar) { Text("Cancelar", color = TextGrayLightMode) }
         },
         containerColor = Color.White
     )
 }
-
-@Composable
-fun GerenciarPlanoDialog(
-    base: Base,
-    onDismiss: () -> Unit,
-    onSave: (String) -> Unit
-) {
-    var planoSelecionado by remember { mutableStateOf(base.plano ?: "gratuito") }
-    
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Gerenciar Plano", color = TextBlack) },
-        text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                listOf("gratuito", "premium", "trial").forEach { plano ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        RadioButton(
-                            selected = planoSelecionado == plano,
-                            onClick = { planoSelecionado = plano }
-                        )
-                        Text(
-                            plano.uppercase(),
-                            color = TextBlack,
-                            modifier = Modifier.padding(start = 8.dp)
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onSave(planoSelecionado) },
-                colors = ButtonDefaults.buttonColors(containerColor = MeliBlue)
-            ) {
-                Text("Salvar", color = Color.Black)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancelar", color = TextGrayLightMode)
-            }
-        },
-        containerColor = Color.White
-    )
-}
-

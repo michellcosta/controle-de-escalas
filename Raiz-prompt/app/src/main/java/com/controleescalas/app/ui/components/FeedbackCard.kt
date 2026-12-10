@@ -44,9 +44,9 @@ fun FeedbackCard(
     }
 
     val statusText = when (feedback.status) {
-        FeedbackStatus.NOVO -> "🆕 Novo"
-        FeedbackStatus.LIDO -> "👁️ Lido"
-        FeedbackStatus.CURTIDO -> "👍 Curtido"
+        FeedbackStatus.NOVO -> "Novo"
+        FeedbackStatus.LIDO -> "Lido"
+        FeedbackStatus.CURTIDO -> "Curtido"
     }
 
     val dataFormatada = remember(feedback.data) {

@@ -1,124 +1,117 @@
 package com.controleescalas.app.ui.screens
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.controleescalas.app.navigation.Routes
-import com.controleescalas.app.ui.navigation.BottomNavItem
 import com.controleescalas.app.data.repositories.BaseRepository
+import com.controleescalas.app.data.repositories.MotoristaRepository
 import com.controleescalas.app.data.repositories.SistemaRepository
-import com.controleescalas.app.ui.theme.*
+import com.controleescalas.app.navigation.Routes
+import com.controleescalas.app.ui.components.ItemMenuFlutuante
+import com.controleescalas.app.ui.components.MenuFlutuante
+import com.controleescalas.app.ui.components.OcultarMenuAoRolar
 import com.controleescalas.app.ui.components.PremiumBackground
-import com.controleescalas.app.ui.theme.NeonOrange
+import com.controleescalas.app.ui.navigation.BottomNavItem
+import com.controleescalas.app.ui.theme.*
+import com.controleescalas.app.ui.viewmodels.AdminViewModel
+import com.controleescalas.app.ui.viewmodels.DevolucaoViewModel
+import com.controleescalas.app.ui.viewmodels.DisponibilidadeViewModel
 import com.controleescalas.app.ui.viewmodels.OperationalViewModel
-import com.controleescalas.app.ui.viewmodels.BulkScaleAction
-import com.google.firebase.auth.FirebaseAuth
-import android.util.Log
+import com.controleescalas.app.ui.viewmodels.QuinzenaViewModel
 
+private const val ROTA_LOCAL = "admin_local"
+private const val ROTA_EQUIPE = "admin_equipe"
+private const val ROTA_QUINZENA = "quinzena_list"
+private const val ROTA_QUINZENA_MOTORISTA = "quinzena_motorista"
+
+private val ABAS = listOf(BottomNavItem.Operation, BottomNavItem.Availability, BottomNavItem.Configuration)
+
+/**
+ * App do administrador: três abas (Operação, Disponibilidade, Mais) com o menu
+ * flutuante. Todas as telas ficam neste mesmo gráfico de navegação; as telas
+ * internas (com seta de voltar) escondem o menu.
+ */
 @Composable
 fun MainAppScaffold(
     baseId: String,
     userId: String = "",
     userRole: String = "",
-    onLogout: () -> Unit,
-    onNavigateToLocationConfig: () -> Unit,
-    onNavigateToUserManagement: () -> Unit
+    onLogout: () -> Unit
 ) {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
-    var assistenteInputFocused by remember { mutableStateOf(false) }
     var trialExpirado by remember { mutableStateOf(false) }
     var planosHabilitados by remember { mutableStateOf(false) }
-
-    LaunchedEffect(currentRoute) {
-        if (currentRoute != BottomNavItem.Assistente.route) {
-            assistenteInputFocused = false
-        }
-    }
 
     LaunchedEffect(baseId) {
         if (baseId.isNotEmpty()) {
             val base = BaseRepository().getBase(baseId)
             trialExpirado = base?.trialExpirado() == true
         }
-        val config = SistemaRepository().getConfiguracao()
-        planosHabilitados = config.planosHabilitados
+        planosHabilitados = SistemaRepository().getConfiguracao().planosHabilitados
     }
-    
-    val hideBottomBar = currentRoute == BottomNavItem.Assistente.route && assistenteInputFocused
+
+    // Menu só nas abas; some ao rolar para baixo (só quando a tela rola de verdade)
+    val emAba = ABAS.any { it.route == currentRoute }
+    val rolagemMenu = remember { OcultarMenuAoRolar() }
+    LaunchedEffect(currentRoute) { rolagemMenu.oculto = false }
 
     Scaffold(
         bottomBar = {
-            if (!hideBottomBar) {
-                PremiumBottomNavigationBar(navController = navController)
+            if (emAba) {
+                MenuFlutuante(
+                    itens = ABAS.map { ItemMenuFlutuante(it.route, it.icon, it.label) },
+                    rotaAtual = currentRoute,
+                    oculto = rolagemMenu.oculto,
+                    onSelecionar = { item ->
+                        navController.navigate(item.rota) {
+                            popUpTo(navController.graph.startDestinationId) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    }
+                )
             }
         },
         containerColor = Color.Transparent
-    ) { paddingValues ->
+    ) { _ ->
         Column(modifier = Modifier.fillMaxSize()) {
-            // Banner: Trial expirado - faça upgrade (apenas quando planos estão habilitados)
+            // Aviso de teste grátis encerrado (só quando os planos estão ligados)
             if (trialExpirado && planosHabilitados) {
                 Surface(
-                    color = NeonOrange.copy(alpha = 0.2f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
+                    color = StatusAmber.copy(alpha = 0.18f),
+                    modifier = Modifier.fillMaxWidth().statusBarsPadding()
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(Icons.Default.Star, contentDescription = null, tint = NeonOrange, modifier = Modifier.size(20.dp))
-                            Text(
-                                "Trial expirado. Escolha um plano para continuar.",
-                                color = TextBlack,
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                        }
+                        Icon(Icons.Default.Star, contentDescription = null, tint = StatusAmber, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "O período de teste acabou. Escolha um plano para continuar.",
+                            color = TextBlack,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f)
+                        )
                         TextButton(onClick = { navController.navigate(Routes.Planos.route) }) {
                             Text("Ver planos", color = MeliBlue)
                         }
@@ -133,7 +126,7 @@ fun MainAppScaffold(
                 NavHost(
                     navController = navController,
                     startDestination = BottomNavItem.Operation.route,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().nestedScroll(rolagemMenu),
                     enterTransition = { fadeIn(fadeAba) },
                     exitTransition = { fadeOut(tween(Duracao.Press, easing = MovEaseOut)) },
                     popEnterTransition = { fadeIn(fadeAba) },
@@ -154,8 +147,8 @@ fun MainAppScaffold(
                             else fadeOut(tween(Duracao.Press))
                         }
                     ) {
-                        val operationEntry = navController.getBackStackEntry(BottomNavItem.Operation.route)
-                        val operationalViewModel: OperationalViewModel = viewModel(operationEntry!!)
+                        val operationEntry = remember(it) { navController.getBackStackEntry(BottomNavItem.Operation.route) }
+                        val operationalViewModel: OperationalViewModel = viewModel(operationEntry)
                         val currentTurno by operationalViewModel.turnoAtual.collectAsState()
                         AssistenteScreen(
                             baseId = baseId,
@@ -177,20 +170,18 @@ fun MainAppScaffold(
                             onRemoveFromScaleAction = { motoristaId, ondaIndex ->
                                 operationalViewModel.removeMotoristaFromOnda(ondaIndex, motoristaId)
                             },
-                            onInputFocusChange = { focused -> assistenteInputFocused = focused },
+                            onInputFocusChange = { },
                             turno = currentTurno
                         )
                     }
                     composable(BottomNavItem.Operation.route) {
-                        // OperationalDashboardScreen mostra a aba de Operação/Ondas (Operações do Dia)
                         OperationalDashboardScreen(
                             baseId = baseId,
                             onOpenAssistente = { navController.navigate(BottomNavItem.Assistente.route) }
                         )
                     }
                     composable(BottomNavItem.Availability.route) {
-                        // Nova tela de Disponibilidade
-                        val disponibilidadeViewModel: com.controleescalas.app.ui.viewmodels.DisponibilidadeViewModel = viewModel()
+                        val disponibilidadeViewModel: DisponibilidadeViewModel = viewModel()
                         AvailabilityScreen(
                             baseId = baseId,
                             viewModel = disponibilidadeViewModel
@@ -199,15 +190,31 @@ fun MainAppScaffold(
                     composable(BottomNavItem.Configuration.route) {
                         AdminPanelScreen(
                             baseId = baseId,
-                            onEscalaClick = { /* Removido */ },
-                            onLocationConfigClick = onNavigateToLocationConfig,
-                            onUserManagementClick = onNavigateToUserManagement,
-                            onQuinzenaClick = { navController.navigate("quinzena_list") },
+                            userId = userId,
+                            userRole = userRole,
+                            onLocationConfigClick = { navController.navigate(ROTA_LOCAL) },
+                            onUserManagementClick = { navController.navigate(ROTA_EQUIPE) },
+                            onQuinzenaClick = { navController.navigate(ROTA_QUINZENA) },
                             onDevolucaoClick = { navController.navigate(Routes.AdminDevolucoes.route) },
                             onPlanosClick = { navController.navigate(Routes.Planos.route) },
                             showPlanosButton = planosHabilitados,
                             onFeedbackClick = { navController.navigate(Routes.AdminFeedback.route) },
                             onLogout = onLogout
+                        )
+                    }
+                    composable(ROTA_LOCAL) {
+                        LocationConfigOSMScreen(
+                            baseId = baseId,
+                            onVoltar = { navController.popBackStack() }
+                        )
+                    }
+                    composable(ROTA_EQUIPE) {
+                        val adminViewModel: AdminViewModel = viewModel()
+                        UserManagementScreen(
+                            navController = navController,
+                            viewModel = adminViewModel,
+                            baseId = baseId,
+                            currentUserId = userId
                         )
                     }
                     composable(Routes.Planos.route) {
@@ -216,18 +223,18 @@ fun MainAppScaffold(
                             onBack = { navController.popBackStack() }
                         )
                     }
-                    composable("quinzena_list") {
+                    composable(ROTA_QUINZENA) {
                         QuinzenaListScreen(
                             baseId = baseId,
                             onBack = { navController.popBackStack() },
                             onMotoristaClick = { motoristaId ->
-                                navController.navigate("quinzena_motorista/$motoristaId")
+                                navController.navigate("$ROTA_QUINZENA_MOTORISTA/$motoristaId")
                             }
                         )
                     }
-                    composable("quinzena_motorista/{motoristaId}") { backStackEntry ->
+                    composable("$ROTA_QUINZENA_MOTORISTA/{motoristaId}") { backStackEntry ->
                         val motoristaId = backStackEntry.arguments?.getString("motoristaId") ?: ""
-                        val quinzenaViewModel: com.controleescalas.app.ui.viewmodels.QuinzenaViewModel = viewModel()
+                        val quinzenaViewModel: QuinzenaViewModel = viewModel()
                         DriverQuinzenaScreen(
                             baseId = baseId,
                             motoristaId = motoristaId,
@@ -236,37 +243,34 @@ fun MainAppScaffold(
                         )
                     }
                     composable(Routes.AdminFeedback.route) {
-                        val adminId = FirebaseAuth.getInstance().currentUser?.uid ?: ""
                         AdminFeedbackScreen(
                             baseId = baseId,
-                            adminId = adminId,
+                            adminId = userId,
                             onBack = { navController.popBackStack() }
                         )
                     }
 
-                    // Rotas de Devolução (Admin)
-                    composable(Routes.AdminDevolucoes.route) {
-                        val devolucaoViewModel: com.controleescalas.app.ui.viewmodels.DevolucaoViewModel = viewModel()
+                    // Devolução: lista e detalhes compartilham o mesmo ViewModel
+                    // (escopo da entrada da lista), sem recarregar tudo ao abrir um motorista
+                    composable(Routes.AdminDevolucoes.route) { entrada ->
+                        val devolucaoViewModel: DevolucaoViewModel = viewModel(entrada)
                         AdminDevolucoesScreen(
                             baseId = baseId,
                             onDismiss = { navController.popBackStack() },
-                            onMotoristaClick = { motoristaId, motoristaNome ->
-                                val route = "${Routes.AdminDevolucaoDetalhes.route}/$motoristaId"
-                                navController.navigate(route)
+                            onMotoristaClick = { motoristaId, _ ->
+                                navController.navigate("${Routes.AdminDevolucaoDetalhes.route}/$motoristaId")
                             },
                             viewModel = devolucaoViewModel
                         )
                     }
-                    
                     composable("${Routes.AdminDevolucaoDetalhes.route}/{motoristaId}") { backStackEntry ->
-                        val devolucaoViewModel: com.controleescalas.app.ui.viewmodels.DevolucaoViewModel = viewModel()
+                        val listaEntry = remember(backStackEntry) { navController.getBackStackEntry(Routes.AdminDevolucoes.route) }
+                        val devolucaoViewModel: DevolucaoViewModel = viewModel(listaEntry)
                         val motoristaId = backStackEntry.arguments?.getString("motoristaId") ?: ""
                         var motoristaNome by remember { mutableStateOf("") }
                         LaunchedEffect(motoristaId, baseId) {
                             if (motoristaId.isNotEmpty() && baseId.isNotEmpty()) {
-                                val repository = com.controleescalas.app.data.repositories.MotoristaRepository()
-                                val nome = repository.getMotoristaNome(motoristaId, baseId)
-                                motoristaNome = nome ?: "Motorista"
+                                motoristaNome = MotoristaRepository().getMotoristaNome(motoristaId, baseId) ?: "Motorista"
                             }
                         }
                         AdminDevolucaoDetalhesScreen(
@@ -282,121 +286,3 @@ fun MainAppScaffold(
         }
     }
 }
-
-@Composable
-fun PremiumBottomNavigationBar(navController: NavHostController) {
-    val items = listOf(
-        BottomNavItem.Operation,
-        BottomNavItem.Availability,
-        BottomNavItem.Configuration
-    )
-
-    val navBackStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = navBackStackEntry?.destination?.route
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .padding(top = 14.dp)
-            .navigationBarsPadding()
-            .padding(bottom = 16.dp),
-        contentAlignment = Alignment.BottomCenter
-    ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(64.dp),
-            shape = CircleShape,
-            color = Color.White,
-            border = BorderStroke(width = 0.5.dp, color = CardBorderLight),
-            shadowElevation = 4.dp
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 4.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                items.forEach { item ->
-                    val isSelected = currentRoute == item.route
-
-                    val animatedWeight by animateFloatAsState(
-                        targetValue = if (isSelected) 2.2f else 1f,
-                        animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy),
-                        label = "weight"
-                    )
-                    val animatedColor by animateColorAsState(
-                        targetValue = if (isSelected) TextBlack else TextGrayLightMode,
-                        label = "color"
-                    )
-                    val animatedScale by animateFloatAsState(
-                        targetValue = if (isSelected) 1.1f else 1.0f,
-                        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
-                        label = "scale"
-                    )
-
-                    Box(
-                        modifier = Modifier
-                            .weight(animatedWeight)
-                            .height(48.dp)
-                            .padding(horizontal = 2.dp)
-                            .clip(CircleShape)
-                            .background(
-                                color = if (isSelected) MeliYellow
-                                else Color.Transparent
-                            )
-                            .clickable {
-                                if (currentRoute == BottomNavItem.Assistente.route) {
-                                    navController.popBackStack(BottomNavItem.Operation.route, false)
-                                    if (item != BottomNavItem.Operation) {
-                                        navController.navigate(item.route)
-                                    }
-                                } else {
-                                    navController.navigate(item.route) {
-                                        popUpTo(navController.graph.startDestinationId) {
-                                            saveState = true
-                                        }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                }
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                            modifier = Modifier.padding(horizontal = 4.dp)
-                        ) {
-                            Icon(
-                                imageVector = item.icon,
-                                contentDescription = item.label,
-                                tint = animatedColor,
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .scale(animatedScale)
-                            )
-                            if (isSelected) {
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = item.label,
-                                    color = animatedColor,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        letterSpacing = 0.2.sp,
-                                        fontSize = 11.sp
-                                    ),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Visible
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-

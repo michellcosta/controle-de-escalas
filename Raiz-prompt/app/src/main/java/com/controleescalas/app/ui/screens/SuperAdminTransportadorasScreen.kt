@@ -1,288 +1,319 @@
 package com.controleescalas.app.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.controleescalas.app.data.models.Base
 import com.controleescalas.app.ui.components.AppCard
-import com.controleescalas.app.ui.components.SectionHeader
 import com.controleescalas.app.ui.components.TransportadoraCardSkeleton
-import androidx.compose.foundation.background
 import com.controleescalas.app.ui.theme.*
-import com.controleescalas.app.ui.viewmodels.BaseApprovalViewModel
 import java.text.SimpleDateFormat
 import java.util.*
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Lista de transportadoras do Super Admin: resumo no topo, pendentes com
+ * Aprovar/Rejeitar e ativas com atalho para entrar.
+ * Os dados vêm de uma única leitura da coleção de bases (sem varrer motoristas).
+ */
 @Composable
 fun SuperAdminTransportadorasScreen(
-    superAdminId: String,
-    onNavigateToBase: (String) -> Unit,
-    onVerDetalhes: (String) -> Unit = onNavigateToBase,
-    initialStatusFilter: String? = null,
-    viewModel: BaseApprovalViewModel = viewModel()
+    bases: List<Base>,
+    carregando: Boolean,
+    processando: String?,
+    onAtualizar: () -> Unit,
+    onEntrar: (String) -> Unit,
+    onVerDetalhes: (String) -> Unit,
+    onAprovar: (Base) -> Unit,
+    onRejeitar: (Base) -> Unit,
+    espacoInferior: androidx.compose.ui.unit.Dp = 0.dp
 ) {
-    val bases by viewModel.bases.collectAsState()
-    val isLoading by viewModel.isLoading.collectAsState()
-    
-    var searchQuery by remember { mutableStateOf("") }
-    var filtroStatus by remember { mutableStateOf<String?>(initialStatusFilter) }
-    var filtroPlano by remember { mutableStateOf<String?>(null) }
-    
-    LaunchedEffect(Unit) {
-        viewModel.loadBases()
+    var busca by remember { mutableStateOf("") }
+    var paraRejeitar by remember { mutableStateOf<Base?>(null) }
+
+    val pendentes = remember(bases) {
+        bases.filter { it.statusAprovacao == "pendente" }.sortedByDescending { it.criadoEm }
     }
-    
-    // Filtrar bases
-    val basesFiltradas = remember(bases, searchQuery, filtroStatus, filtroPlano) {
-        bases.filter { base ->
-            if (base.id == "super_admin_base") return@filter false
-            
-            val matchesSearch = searchQuery.isBlank() ||
-                base.nome.lowercase().contains(searchQuery.lowercase()) ||
-                base.transportadora.lowercase().contains(searchQuery.lowercase())
-            
-            val matchesStatus = filtroStatus == null || base.statusAprovacao == filtroStatus
-            
-            val matchesPlano = filtroPlano == null || (base.plano ?: "gratuito") == filtroPlano
-            
-            matchesSearch && matchesStatus && matchesPlano
-        }
+    val ativas = remember(bases) {
+        bases.filter { it.statusAprovacao == "ativa" }.sortedBy { it.nome.lowercase() }
     }
-    
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+    val ativasFiltradas = remember(ativas, busca) {
+        val termo = busca.trim().lowercase()
+        if (termo.isEmpty()) ativas
+        else ativas.filter { it.nome.lowercase().contains(termo) || it.transportadora.lowercase().contains(termo) }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + espacoInferior),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Campo de pesquisa
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            modifier = Modifier.fillMaxWidth(),
-            placeholder = { 
-                Text(
-                    "Pesquisar...",
-                    color = TextGrayLightMode,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                ) 
-            },
-            leadingIcon = {
-                Icon(Icons.Default.Search, contentDescription = "Pesquisar", tint = MeliBlue)
-            },
-            singleLine = true,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = TextBlack,
-                unfocusedTextColor = TextBlack,
-                focusedBorderColor = MeliBlue,
-                unfocusedBorderColor = CardBorderLight
-            ),
-            shape = RoundedCornerShape(12.dp)
-        )
-        
-        // Filtros
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            FilterChip(
-                selected = filtroStatus == null,
-                onClick = { filtroStatus = null },
-                label = { 
-                    Text(
-                        "Todos",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    ) 
-                },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MeliBlue,
-                    selectedLabelColor = Color.Black
-                )
-            )
-            FilterChip(
-                selected = filtroStatus == "ativa",
-                onClick = { filtroStatus = if (filtroStatus == "ativa") null else "ativa" },
-                label = { 
-                    Text(
-                        "Ativas",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    ) 
-                },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MeliBlue,
-                    selectedLabelColor = Color.Black
-                )
-            )
-            FilterChip(
-                selected = filtroStatus == "pendente",
-                onClick = { filtroStatus = if (filtroStatus == "pendente") null else "pendente" },
-                label = { 
-                    Text(
-                        "Pendentes",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    ) 
-                },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = NeonOrange,
-                    selectedLabelColor = Color.White
-                )
-            )
-            FilterChip(
-                selected = filtroStatus == "rejeitada",
-                onClick = { filtroStatus = if (filtroStatus == "rejeitada") null else "rejeitada" },
-                label = { 
-                    Text(
-                        "Rejeitadas",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    ) 
-                },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = Color(0xFFEF4444),
-                    selectedLabelColor = Color.White
-                )
+        item(key = "resumo") {
+            CartaoResumo(
+                ativas = ativas.size,
+                pendentes = pendentes.size,
+                carregando = carregando,
+                onAtualizar = onAtualizar
             )
         }
-        
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            FilterChip(
-                selected = filtroPlano == null,
-                onClick = { filtroPlano = null },
-                label = { 
-                    Text(
-                        "Todos",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    ) 
-                },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MeliBlue,
-                    selectedLabelColor = Color.Black
-                )
-            )
-            FilterChip(
-                selected = filtroPlano == "premium",
-                onClick = { filtroPlano = if (filtroPlano == "premium") null else "premium" },
-                label = { 
-                    Text(
-                        "Premium",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    ) 
-                },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = NeonPurple,
-                    selectedLabelColor = Color.White
-                )
-            )
-            FilterChip(
-                selected = filtroPlano == "gratuito",
-                onClick = { filtroPlano = if (filtroPlano == "gratuito") null else "gratuito" },
-                label = { 
-                    Text(
-                        "Gratuito",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    ) 
-                },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MeliBlue,
-                    selectedLabelColor = Color.White
-                )
-            )
-            FilterChip(
-                selected = filtroPlano == "trial",
-                onClick = { filtroPlano = if (filtroPlano == "trial") null else "trial" },
-                label = { 
-                    Text(
-                        "Trial",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    ) 
-                },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = NeonOrange,
-                    selectedLabelColor = Color.White
-                )
-            )
+
+        if (carregando && bases.isEmpty()) {
+            items(3) { TransportadoraCardSkeleton() }
+            return@LazyColumn
         }
-        
-        // Lista de bases
-        if (isLoading && basesFiltradas.isEmpty()) {
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(vertical = 8.dp)
-            ) {
-                items(5) {
-                    TransportadoraCardSkeleton()
-                }
+
+        if (pendentes.isNotEmpty()) {
+            item(key = "titulo_pendentes") {
+                TituloSecao("Aguardando aprovação", pendentes.size, StatusAmber)
             }
-        } else if (basesFiltradas.isEmpty()) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Business,
-                        contentDescription = null,
-                        tint = TextGrayLightMode,
-                        modifier = Modifier.size(64.dp)
+            items(pendentes, key = { "p_" + it.id }) { base ->
+                CartaoPendente(
+                    base = base,
+                    ocupado = processando == base.id,
+                    bloqueado = processando != null,
+                    onAbrir = { onVerDetalhes(base.id) },
+                    onAprovar = { onAprovar(base) },
+                    onRejeitar = { paraRejeitar = base }
+                )
+            }
+        }
+
+        item(key = "titulo_ativas") {
+            TituloSecao("Transportadoras ativas", ativas.size, MeliBlue)
+        }
+
+        if (ativas.size > 5) {
+            item(key = "busca") {
+                OutlinedTextField(
+                    value = busca,
+                    onValueChange = { busca = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text("Buscar por nome", color = TextGrayLightMode) },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = TextGrayLightMode) },
+                    trailingIcon = {
+                        if (busca.isNotEmpty()) {
+                            IconButton(onClick = { busca = "" }) {
+                                Icon(Icons.Default.Close, contentDescription = "Limpar busca", tint = TextGrayLightMode)
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = Color.White,
+                        unfocusedContainerColor = Color.White,
+                        focusedTextColor = TextBlack,
+                        unfocusedTextColor = TextBlack,
+                        focusedBorderColor = MeliBlue,
+                        unfocusedBorderColor = CardBorderLight
                     )
+                )
+            }
+        }
+
+        if (ativasFiltradas.isEmpty()) {
+            item(key = "vazio") {
+                AppCard(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = "Nenhuma transportadora encontrada",
-                        color = TextGrayLightMode,
-                        style = MaterialTheme.typography.bodyLarge
+                        if (busca.isNotBlank()) "Nenhuma transportadora com esse nome."
+                        else "Nenhuma transportadora ativa ainda.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextGrayLightMode
                     )
                 }
             }
         } else {
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                items(basesFiltradas) { base ->
-                    TransportadoraCard(
-                        base = base,
-                        onNavigateToBase = { onNavigateToBase(base.id) },
-                        onVerDetalhes = { onVerDetalhes(base.id) },
-                        onAprovar = {
-                            if (base.statusAprovacao == "pendente") {
-                                viewModel.aprovarBase(base.id, superAdminId)
-                            }
-                        },
-                        onRejeitar = {
-                            if (base.statusAprovacao == "pendente") {
-                                viewModel.rejeitarBase(base.id, superAdminId)
-                            }
-                        },
-                        onDeletar = {
-                            viewModel.deletarBase(base.id, superAdminId)
+            item(key = "lista_ativas") {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color.White,
+                    shadowElevation = 2.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column {
+                        ativasFiltradas.forEachIndexed { i, base ->
+                            if (i > 0) HorizontalDivider(color = CardBorderLight, modifier = Modifier.padding(start = 72.dp))
+                            LinhaAtiva(
+                                base = base,
+                                onAbrir = { onVerDetalhes(base.id) },
+                                onEntrar = { onEntrar(base.id) }
+                            )
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    paraRejeitar?.let { base ->
+        ConfirmarRejeicaoDialog(
+            nome = base.nome,
+            onConfirmar = {
+                paraRejeitar = null
+                onRejeitar(base)
+            },
+            onCancelar = { paraRejeitar = null }
+        )
+    }
+}
+
+@Composable
+private fun CartaoResumo(ativas: Int, pendentes: Int, carregando: Boolean, onAtualizar: () -> Unit) {
+    AppCard(modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Transportadoras",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = TextBlack
                     )
+                    Text(
+                        if (pendentes > 0) "Há cadastros esperando sua aprovação."
+                        else "Tudo em dia por aqui.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextGrayLightMode
+                    )
+                }
+                if (carregando) {
+                    CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp, color = MeliBlue)
+                } else {
+                    IconButton(onClick = onAtualizar) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Atualizar", tint = MeliBlue)
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                NumeroResumo("Ativas", ativas, MeliBlue, Modifier.weight(1f))
+                NumeroResumo("Pendentes", pendentes, if (pendentes > 0) StatusAmber else TextGrayLightMode, Modifier.weight(1f))
+                NumeroResumo("Total", ativas + pendentes, TextBlack, Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun NumeroResumo(rotulo: String, valor: Int, cor: Color, modifier: Modifier) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(LightSurfaceVariant)
+            .padding(vertical = 10.dp, horizontal = 12.dp)
+    ) {
+        Text(
+            valor.toString(),
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            color = cor
+        )
+        Text(rotulo, style = MaterialTheme.typography.bodySmall, color = TextGrayLightMode)
+    }
+}
+
+@Composable
+private fun TituloSecao(titulo: String, quantidade: Int, cor: Color) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.padding(start = 4.dp, top = 4.dp)
+    ) {
+        Text(
+            titulo,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = TextGrayLightMode
+        )
+        Spacer(Modifier.width(8.dp))
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(cor.copy(alpha = 0.12f))
+                .padding(horizontal = 8.dp, vertical = 1.dp)
+        ) {
+            Text(
+                quantidade.toString(),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = cor
+            )
+        }
+    }
+}
+
+@Composable
+private fun CartaoPendente(
+    base: Base,
+    ocupado: Boolean,
+    bloqueado: Boolean,
+    onAbrir: () -> Unit,
+    onAprovar: () -> Unit,
+    onRejeitar: () -> Unit
+) {
+    val criadaEm = remember(base.criadoEm) {
+        SimpleDateFormat("dd/MM 'às' HH:mm", Locale("pt", "BR")).format(Date(base.criadoEm))
+    }
+    AppCard(modifier = Modifier.fillMaxWidth(), onClick = onAbrir) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AvatarBase(base.nome, StatusAmber.copy(alpha = 0.18f))
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        base.nome,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextBlack,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        base.transportadora,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextGrayLightMode,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        "Cadastrada em $criadaEm",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextGrayLightMode
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(
+                    onClick = onRejeitar,
+                    enabled = !bloqueado,
+                    modifier = Modifier.weight(1f).height(44.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusError)
+                ) { Text("Rejeitar", fontWeight = FontWeight.SemiBold) }
+                Button(
+                    onClick = onAprovar,
+                    enabled = !bloqueado,
+                    modifier = Modifier.weight(1f).height(44.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = MeliBlue, contentColor = Color.White)
+                ) {
+                    if (ocupado) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+                    } else {
+                        Text("Aprovar", fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }
@@ -290,247 +321,81 @@ fun SuperAdminTransportadorasScreen(
 }
 
 @Composable
-fun TransportadoraCard(
-    base: Base,
-    onNavigateToBase: () -> Unit,
-    onVerDetalhes: () -> Unit = onNavigateToBase, // ✅ NOVO: Callback para ver detalhes
-    onAprovar: () -> Unit,
-    onRejeitar: () -> Unit,
-    onDeletar: () -> Unit
-) {
-    var showMenu by remember { mutableStateOf(false) }
-    var showDeleteDialog by remember { mutableStateOf(false) }
-    
-    val statusColor = when (base.statusAprovacao) {
-        "ativa" -> NeonGreen
-        "pendente" -> NeonOrange
-        "rejeitada" -> Color(0xFFEF4444)
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    val statusLabelColor = statusColor
-    
-    val statusText = when (base.statusAprovacao) {
-        "ativa" -> "Ativa"
-        "pendente" -> "Pendente"
-        "rejeitada" -> "Rejeitada"
-        else -> "Desconhecido"
-    }
-    
-    val dataFormatada = remember(base.criadoEm) {
-        val sdf = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
-        sdf.format(Date(base.criadoEm))
-    }
-    
-    AppCard(
-        onClick = onNavigateToBase
+private fun LinhaAtiva(base: Base, onAbrir: () -> Unit, onEntrar: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onAbrir)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        AvatarBase(base.nome, MeliYellow)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                base.nome,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = TextBlack,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                base.transportadora,
+                style = MaterialTheme.typography.bodySmall,
+                color = TextGrayLightMode,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(MeliBlue.copy(alpha = 0.10f))
+                .clickable(onClick = onEntrar)
+                .padding(horizontal = 14.dp, vertical = 8.dp)
         ) {
-            // Cabeçalho
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = base.nome,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = base.transportadora,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    // Badge de status
-                    Surface(
-                        color = statusColor.copy(alpha = 0.2f),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text(
-                            text = statusText,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            color = statusLabelColor,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    
-                    // Menu de ações
-                    IconButton(onClick = { showMenu = true }) {
-                        Icon(
-                            Icons.Default.MoreVert,
-                            contentDescription = "Menu",
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-            }
-            
-            // Informações adicionais
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "Criada em: $dataFormatada",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                
-                base.plano?.let { plano ->
-                    Text(
-                        text = "Plano: ${plano.replaceFirstChar { it.uppercaseChar() }}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (plano == "premium") NeonPurple else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            
-            // Botões de ação
-            if (base.id != "super_admin_base") {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
-                
-                // Botão Entrar (sempre disponível para bases ativas)
-                if (base.statusAprovacao == "ativa") {
-                    OutlinedButton(
-                        onClick = onNavigateToBase,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MeliBlue)
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.Login, null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("ENTRAR")
-                    }
-                }
-                
-                // Botões de aprovação/rejeição (apenas se pendente)
-                if (base.statusAprovacao == "pendente") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = onAprovar,
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(containerColor = MeliBlue)
-                        ) {
-                            Icon(Icons.Default.CheckCircle, null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Aprovar")
-                        }
-                        Button(
-                            onClick = onRejeitar,
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444))
-                        ) {
-                            Icon(Icons.Default.Close, null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Rejeitar")
-                        }
-                    }
-                }
-            }
-        }
-    }
-    
-    // Menu dropdown
-    DropdownMenu(
-        expanded = showMenu,
-        onDismissRequest = { showMenu = false },
-        modifier = Modifier.background(Color.White)
-    ) {
-        DropdownMenuItem(
-            text = { Text("Ver Detalhes", color = TextBlack) },
-            onClick = {
-                showMenu = false
-                onVerDetalhes()
-            }
-        )
-        if (base.statusAprovacao == "pendente") {
-            DropdownMenuItem(
-                text = { Text("Aprovar", color = MeliBlue) },
-                onClick = {
-                    showMenu = false
-                    onAprovar()
-                }
-            )
-            DropdownMenuItem(
-                text = { Text("Rejeitar", color = Color(0xFFEF4444)) },
-                onClick = {
-                    showMenu = false
-                    onRejeitar()
-                }
+            Text(
+                "Entrar",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MeliBlue
             )
         }
-        if (base.statusAprovacao == "ativa") {
-            DropdownMenuItem(
-                text = { Text("Deletar", color = Color(0xFFEF4444)) },
-                onClick = {
-                    showMenu = false
-                    showDeleteDialog = true
-                }
-            )
-        }
-    }
-    
-    // Dialog de confirmação para deletar
-    if (showDeleteDialog) {
-        AlertDialog(
-            onDismissRequest = { showDeleteDialog = false },
-            title = {
-                Text(
-                    "Confirmar Exclusão",
-                    color = TextBlack,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Text(
-                    "Tem certeza que deseja excluir a transportadora '${base.nome}'?\n\n" +
-                    "⚠️ Esta ação não pode ser desfeita e excluirá todos os dados relacionados.",
-                    color = TextGrayLightMode
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showDeleteDialog = false
-                        onDeletar()
-                    }
-                ) {
-                    Text("Deletar", color = Color(0xFFEF4444))
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showDeleteDialog = false }
-                ) {
-                    Text("Cancelar", color = TextBlack)
-                }
-            },
-            containerColor = Color.White,
-            titleContentColor = TextBlack,
-            textContentColor = TextGrayLightMode
-        )
     }
 }
 
+@Composable
+internal fun AvatarBase(nome: String, fundo: Color) {
+    val inicial = nome.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+    Box(
+        modifier = Modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .background(fundo),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(inicial, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = TextBlack)
+    }
+}
+
+@Composable
+internal fun ConfirmarRejeicaoDialog(nome: String, onConfirmar: () -> Unit, onCancelar: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onCancelar,
+        title = { Text("Rejeitar $nome?") },
+        text = {
+            Text("O cadastro e tudo o que já foi criado nessa base serão apagados. Não dá para desfazer.")
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirmar) {
+                Text("Rejeitar", color = StatusError, fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onCancelar) { Text("Cancelar", color = MeliBlue) }
+        },
+        containerColor = Color.White
+    )
+}

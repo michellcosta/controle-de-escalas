@@ -20,7 +20,10 @@ import java.util.UUID
  *    01 — D11 — Uebster
  *    Vaga 46 — S6 — Patrick
  *
- * 3. Lista numerada (sem ondas):
+ * 3. Rota primeiro com doca no fim (novo formato):
+ *    - C5_AM1 (Saca) - Brendon - Doca 1
+ *
+ * 4. Lista numerada (sem ondas):
  *    1. G3_AM1 Nathan
  *
  * Regras:
@@ -32,6 +35,8 @@ import java.util.UUID
  *   se o texto NÃO tem onda nenhuma, viram a 1ª onda com vaga em sequência.
  * - Marcadores "(Saca)", "(VUC)", "(utilitário)"… viram nota do item.
  * - Linhas com "❌" (motorista não definido) são ignoradas.
+ * - "J8_AM1" → rota "J8": o sufixo após _ é o TURNO; detectarTurno() devolve
+ *   o turno citado no texto para a escala ser aplicada nele.
  */
 object ParserEscalaTexto {
 
@@ -58,6 +63,10 @@ object ParserEscalaTexto {
     private val regexOnda = Regex("ONDA\\s*(\\d+)", RegexOption.IGNORE_CASE)
     private val regexDoca =
         Regex("^•?\\s*DOCA\\s*(\\d{1,3})\\s*[:\\-]\\s*(.+)$", RegexOption.IGNORE_CASE)
+    // Doca no FIM da linha ("... - Doca 46") — formato novo do WhatsApp
+    // com a rota primeiro: "- C5_AM1 (Saca) - Brendon - Doca 1"
+    private val regexDocaNoFim =
+        Regex("[—–\\-]\\s*DOCA\\s*(\\d{1,3})\\s*$", RegexOption.IGNORE_CASE)
     private val regexVagaTraco =
         Regex("^(?:VAGA\\s*)?(\\d{1,3})\\s*[—–\\-]+\\s*(.+)$", RegexOption.IGNORE_CASE)
     // Sem âncoras: find() extrai o código mesmo quando o token vem colado
@@ -65,7 +74,11 @@ object ParserEscalaTexto {
     private val regexRotaToken = Regex("[A-Z]{1,4}\\d{1,3}(?:_[A-Z0-9]{1,4})?")
     private val regexNotas = Regex("\\(([^)]*)\\)")
     private val regexInicio = Regex("IN[ÍI]?CIO[^0-9]*(\\d{1,2})\\s*[:hH]\\s*(\\d{2})", RegexOption.IGNORE_CASE)
-    private val regexSoTurno = Regex("^(AM|PM)\\s*$", RegexOption.IGNORE_CASE)
+    private val regexSoTurno = Regex("^(AM|PM|SD|SN)\\d?\\s*$", RegexOption.IGNORE_CASE)
+    // Turno citado no texto: "PLANEJAMENTO _AM1_", "TURNO AM0" — o sufixo das
+    // rotas ("J8_AM1") é processado depois de trocar _ por espaço
+    private val regexTurnoCabecalho = Regex("(?:PLANEJAMENTO|ESCALA|TURNO)[\\s:]*((?:AM|PM|SD|SN)\\d?)\\b")
+    private val regexTurnoPalavra = Regex("\\b((?:AM|PM|SD|SN)\\d?)\\b")
 
     fun parse(texto: String): EscalaTexto {
         var inicio = ""
@@ -185,11 +198,25 @@ object ParserEscalaTexto {
             return ItemEscalaTexto(rota, nome, vaga, nota, secaoVolumosos)
         }
 
-        // 3) "N. ROTA Nome" ou "ROTA Nome" (sem vaga)
+        // 3) "ROTA (notas) — Nome — Doca X": rota primeiro, doca no fim
+        //    ("- C5_AM1 (Saca) - Brendon - Doca 1"). Antes do formato 4,
+        //    que sem isso engoliria a doca como parte do nome
+        regexDocaNoFim.find(limpa)?.let { m ->
+            val vaga = m.groupValues[1].padStart(2, '0')
+            val antesDaDoca = limpa.substring(0, m.range.first)
+                .replace("^[•—–\\-]+\\s*".toRegex(), "")
+                .trim()
+            val (rota, nome, nota) = separarRotaNome(antesDaDoca)
+            if (rota == null) return null
+            return ItemEscalaTexto(rota, nome, vaga, nota, secaoVolumosos)
+        }
+
+        // 4) "N. ROTA Nome" ou "ROTA Nome" (sem vaga)
         val m3Original = Regex("^(?:\\d{1,3}\\s*[.)]\\s+)?([A-Za-z]{1,4}\\d{1,3}(?:_[A-Za-z0-9]{1,4})?)\\s+(.+)$")
             .find(limpa)
         if (m3Original != null) {
-            val rota = m3Original.groupValues[1].uppercase()
+            // Mesma regra do formato com doca: sufixo _AM1 é o turno
+            val rota = m3Original.groupValues[1].uppercase().substringBefore('_')
             // Nome pode começar com o traço do formato ("K4 — Moisés")
             val (nome, nota) = extrairNomeENota(
                 m3Original.groupValues[2].replace("^[—–\\-]+\\s*".toRegex(), "")
@@ -200,14 +227,30 @@ object ParserEscalaTexto {
         return null
     }
 
+    /**
+     * Turno ao qual o texto se refere: "PLANEJAMENTO _AM1_", "TURNO AM0" no
+     * cabeçalho vence; sem cabeçalho, o turno mais citado (o sufixo das rotas
+     * "J8_AM1" conta como citação). null = texto sem turno explícito.
+     */
+    fun detectarTurno(texto: String): String? {
+        val normalizada = texto.uppercase().replace('_', ' ')
+        regexTurnoCabecalho.find(normalizada)?.let { return it.groupValues[1] }
+        return regexTurnoPalavra.findAll(normalizada)
+            .map { it.groupValues[1] }
+            .groupingBy { it }
+            .eachCount()
+            .maxByOrNull { it.value }?.key
+    }
+
     /** "ROTA Nome (notas)" ou "ROTA, Nome (notas)" → rota, nome limpo, nota */
     private fun separarRotaNome(resto: String): Triple<String?, String, String> {
         val (nomeSemNotas, nota) = extrairNomeENota(resto)
         val tokens = nomeSemNotas.trim().split(Regex("\\s+"))
         if (tokens.isEmpty()) return Triple(null, "", "")
 
-        val rota = regexRotaToken.find(tokens.first().uppercase())?.value
-            ?: tokens.first().uppercase()
+        // "J8_AM1" → rota "J8": o trecho após _ é o turno, não parte da rota
+        val rota = (regexRotaToken.find(tokens.first().uppercase())?.value
+            ?: tokens.first().uppercase()).substringBefore('_')
         val nomeDepois = tokens.drop(1)
             .joinToString(" ")
             .replace("^[—–\\-,]+\\s*".toRegex(), "")
