@@ -1,15 +1,14 @@
 {
-  "versaoCodigo": 20,
-  "versaoNome": "1.9.0-beta",
-  "apkUrl": "https://github.com/michellcosta/controle-de-escalas/releases/download/v1.9.0-beta/controle-de-escalas-1.9.0-beta.apk",
-  "sha256": "a81148c9d8ac57dc92c7565203a0278e1ff3f2b3a1d5973a6d6780c90be9d87f",
+  "versaoCodigo": 21,
+  "versaoNome": "1.9.1-beta",
+  "apkUrl": "https://github.com/michellcosta/controle-de-escalas/releases/download/v1.9.1-beta/controle-de-escalas-1.9.1-beta.apk",
+  "sha256": "3eaf48bc11bec40be5187d119289b6f5349f2df2916e9f40af99d7a00b504c7b",
   "novidades": [
-    "Identidade visual nova: ícone, tela de abertura e notificações no estilo amarelo com pin, estrada e check",
-    "Colar escala por texto: cole a mensagem do WhatsApp e o app monta as ondas — com Análise por IA para entender qualquer formato",
-    "Volumosos no lugar certo: os pacotes VUC/Saca entram dentro das ondas 1, 2 e 3, sem virar onda separada",
-    "Operação do Dia de volta ao fluxo simples: + cria ondas na hora e cada onda recebe motoristas com vaga, rota e sacas",
-    "Som do bip na devolução: volume ajustável (padrão audível, independente do volume de mídia) e vibração a cada pacote",
-    "Devolução: pacote pode ser devolvido novamente em outro dia e re-bipado após excluir da lista",
-    "Motion: feedback de toque nos botões e cards, transições entre telas e escala colada com confirmação antes de aplicar"
+    "Visual novo no estilo Mercado Livre em todas as telas",
+    "Operação mais clara: resumo do turno, status de cada motorista e janelas novas",
+    "Assistente com sugestões prontas e conversa em balões",
+    "Login mais seguro: o PIN é conferido no servidor",
+    "Contas já salvas pedem o PIN uma vez para continuar",
+    "Cada usuário só acessa os dados da própria transportadora"
   ]
 }
