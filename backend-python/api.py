@@ -1456,7 +1456,7 @@ _SYSTEM_PROMPT = (
     "\n\n# GUIA DO APP (FAQ)\n"
     "QR Code: ícone de câmera no menu inferior da tela do motorista. Devoluções: painel admin > 'Devoluções'. "
     "Motoristas: painel admin > 'Usuários'. Localização: 'Configuração de Localização'. "
-    "Dias trabalhados: 'Quinzena' no menu admin ou no card do motorista. "
+    "Turnos trabalhados (cada turno concluído conta 1; pode haver até 3 no mesmo dia): 'Quinzena' no menu admin ou no card do motorista. "
     "\n\n# VARIAÇÕES DE LINGUAGEM (interprete como equivalentes)\n"
     "MONTAR ESCALA: montar/fazer/organizar/arrumar/preparar a escala. STATUS: 'quem está carregando', 'quem subiu', "
     "'onde está o [nome]', 'situação do [nome]'. AVISAR: chamar/avisar/notificar/mandar subir. ADICIONAR: colocar/incluir/"

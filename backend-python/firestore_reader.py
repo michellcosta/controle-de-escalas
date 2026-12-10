@@ -487,9 +487,9 @@ class FirestoreReader:
                     d1 = p1.get('diasTrabalhados') if isinstance(p1.get('diasTrabalhados'), (int, float)) else 0
                     d2 = p2.get('diasTrabalhados') if isinstance(p2.get('diasTrabalhados'), (int, float)) else 0
                     if nome_q:
-                        q_resumos.append(f"{nome_q}: 1ª quinzena {d1} dia(s), 2ª quinzena {d2} dia(s)")
+                        q_resumos.append(f"{nome_q}: 1ª quinzena {d1} turno(s), 2ª quinzena {d2} turno(s)")
                 if q_resumos:
-                    parts.append("Quinzena do mês (dias trabalhados): " + "; ".join(q_resumos[:25]))
+                    parts.append("Quinzena do mês (turnos trabalhados): " + "; ".join(q_resumos[:25]))
             except Exception as e_q:
                 print(f"get_contexto quinzena: {e_q}")
 
