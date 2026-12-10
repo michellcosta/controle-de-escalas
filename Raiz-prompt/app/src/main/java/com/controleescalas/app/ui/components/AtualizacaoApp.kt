@@ -10,7 +10,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.*
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -27,7 +32,7 @@ import com.controleescalas.app.ui.theme.*
 import kotlinx.coroutines.launch
 
 /**
- * Dialog "Nova Atualização Disponível": mostra as novidades, baixa o APK da
+ * Aviso "Nova versão disponível": mostra as novidades, baixa o APK da
  * release do GitHub (com barra de progresso) e abre o instalador.
  *
  * Portado do MainActivity para ser reutilizado em dois lugares: o aviso
@@ -45,153 +50,192 @@ fun DialogAtualizacao(
     var baixandoAtualizacao by remember { mutableStateOf(false) }
     var progressoAtualizacao by remember { mutableIntStateOf(0) }
     var erroAtualizacao by remember { mutableStateOf<String?>(null) }
+    var precisaPermissao by remember { mutableStateOf(false) }
 
-    AlertDialog(
-        onDismissRequest = {
-            if (!baixandoAtualizacao) onDismiss()
-        },
-        containerColor = Color.White,
-        titleContentColor = TextBlack,
-        textContentColor = TextGrayLightMode,
-        title = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(72.dp)
-                        .clip(CircleShape)
-                        .background(MeliYellow.copy(alpha = 0.35f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("⬇️", fontSize = 30.sp)
+    fun iniciarDownload() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !context.packageManager.canRequestPackageInstalls()
+        ) {
+            // Android pede licença para instalar apps fora da loja
+            context.startActivity(
+                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                    data = Uri.parse("package:${context.packageName}")
                 }
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    "Nova Atualização Disponível",
-                    fontWeight = FontWeight.Bold
-                )
+            )
+            precisaPermissao = true
+            return
+        }
+        precisaPermissao = false
+        baixandoAtualizacao = true
+        progressoAtualizacao = 0
+        erroAtualizacao = null
+        escopo.launch {
+            val arquivo = AppUpdateChecker.baixar(
+                context,
+                nova.apkUrl,
+                onProgress = { pct -> progressoAtualizacao = pct },
+                sha256Esperado = nova.sha256.takeIf { it.isNotBlank() }
+            )
+            baixandoAtualizacao = false
+            if (arquivo == null) {
+                erroAtualizacao = if (nova.sha256.isNotBlank()) {
+                    "O arquivo baixado não passou na verificação. Tente de novo."
+                } else {
+                    "Não deu para baixar a atualização. Confira a internet e tente de novo."
+                }
+            } else {
+                AppUpdateChecker.abrirInstalador(context, arquivo)
             }
-        },
-        text = {
-            Column(modifier = Modifier
+        }
+    }
+
+    Dialog(
+        onDismissRequest = { if (!baixandoAtualizacao) onDismiss() },
+        properties = DialogProperties(
+            dismissOnBackPress = !baixandoAtualizacao,
+            dismissOnClickOutside = !baixandoAtualizacao,
+            usePlatformDefaultWidth = false
+        )
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = LightBackground,
+            modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-            ) {
-                Text(
-                    "Versão ${nova.versaoNome} já está disponível (Atual: $versaoInstaladaNome)",
-                    modifier = Modifier.fillMaxWidth(),
-                    textAlign = TextAlign.Center
-                )
-
-                if (nova.novidades.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Text(
-                        "O que há de novo:",
-                        fontWeight = FontWeight.SemiBold,
-                        color = MeliBlue
-                    )
-                    nova.novidades.forEach { item ->
-                        Text(
-                            "• $item",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                }
-
-                if (baixandoAtualizacao) {
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        "Baixando... $progressoAtualizacao%",
-                        color = MeliBlue,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.fillMaxWidth(),
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    LinearProgressIndicator(
-                        progress = { progressoAtualizacao / 100f },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(3.dp)),
-                        color = MeliBlue,
-                        trackColor = LightSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(14.dp))
+                .padding(horizontal = 24.dp)
+                .heightIn(max = 620.dp)
+        ) {
+            Column {
+                // Cabeçalho amarelo, como o topo das telas
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MeliYellow)
+                        .padding(horizontal = 20.dp, vertical = 20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
                     Box(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .size(56.dp)
+                            .background(Color.White, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            color = MeliBlue,
-                            strokeWidth = 2.dp
-                        )
+                        Icon(Icons.Default.SystemUpdate, null, tint = MeliBlue, modifier = Modifier.size(28.dp))
                     }
-                }
-
-                erroAtualizacao?.let { erro ->
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(Modifier.height(12.dp))
                     Text(
-                        erro,
-                        color = Color(0xFFE57373),
-                        modifier = Modifier.fillMaxWidth(),
+                        "Nova versão disponível",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = TextBlack,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "Versão ${nova.versaoNome} · você tem a $versaoInstaladaNome",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextBlack.copy(alpha = 0.7f),
                         textAlign = TextAlign.Center
                     )
                 }
-            }
-        },
-        confirmButton = {
-            if (!baixandoAtualizacao) {
-                Button(
-                    onClick = {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-                            !context.packageManager.canRequestPackageInstalls()
-                        ) {
-                            context.startActivity(
-                                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
-                                    data = Uri.parse("package:${context.packageName}")
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (nova.novidades.isNotEmpty()) {
+                        Surface(shape = RoundedCornerShape(12.dp), color = Color.White, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    "O que mudou",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TextBlack
+                                )
+                                nova.novidades.forEach { item ->
+                                    Row(verticalAlignment = Alignment.Top) {
+                                        Icon(
+                                            Icons.Default.CheckCircle, null,
+                                            tint = StatusSuccess,
+                                            modifier = Modifier.padding(top = 1.dp).size(18.dp)
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                        Text(item, style = MaterialTheme.typography.bodyMedium, color = TextBlack)
+                                    }
                                 }
-                            )
-                            return@Button
-                        }
-                        baixandoAtualizacao = true
-                        progressoAtualizacao = 0
-                        erroAtualizacao = null
-                        escopo.launch {
-                            val arquivo = AppUpdateChecker.baixar(
-                                context,
-                                nova.apkUrl,
-                                onProgress = { pct -> progressoAtualizacao = pct },
-                                sha256Esperado = nova.sha256.takeIf { it.isNotBlank() }
-                            )
-                            baixandoAtualizacao = false
-                            if (arquivo == null) {
-                                erroAtualizacao = if (nova.sha256.isNotBlank()) {
-                                    "Download rejeitado (verificação de integridade falhou). Tente novamente."
-                                } else {
-                                    "Não foi possível baixar a atualização."
-                                }
-                            } else {
-                                AppUpdateChecker.abrirInstalador(context, arquivo)
                             }
                         }
                     }
-                ) {
-                    Text("Atualizar agora")
+
+                    if (baixandoAtualizacao) {
+                        Surface(shape = RoundedCornerShape(12.dp), color = Color.White, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        "Baixando",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = TextBlack,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        "$progressoAtualizacao%",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MeliBlue
+                                    )
+                                }
+                                LinearProgressIndicator(
+                                    progress = { progressoAtualizacao / 100f },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(3.dp)),
+                                    color = MeliBlue,
+                                    trackColor = LightSurfaceVariant
+                                )
+                                Text(
+                                    "Não feche o app. O instalador abre sozinho no fim.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextGrayLightMode
+                                )
+                            }
+                        }
+                    }
+
+                    if (precisaPermissao && !baixandoAtualizacao) {
+                        Text(
+                            "Ative \"Permitir desta fonte\" na tela que abriu, volte aqui e toque em Atualizar agora.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextGrayLightMode
+                        )
+                    }
+
+                    erroAtualizacao?.let { erro ->
+                        Text(erro, style = MaterialTheme.typography.bodySmall, color = StatusError)
+                    }
                 }
-            }
-        },
-        dismissButton = {
-            if (!baixandoAtualizacao) {
-                TextButton(onClick = onDismiss) {
-                    Text("Agora não")
+
+                if (!baixandoAtualizacao) {
+                    Column(
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        BotaoPrincipal(
+                            texto = if (erroAtualizacao != null) "Tentar de novo" else "Atualizar agora",
+                            onClick = { iniciarDownload() },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
+                            Text("Agora não", color = TextGrayLightMode)
+                        }
+                    }
                 }
             }
         }
-    )
+    }
 }
 
 /**
@@ -214,9 +258,12 @@ fun BotaoBuscarAtualizacao(
     val versaoInstaladaNome = remember { AppUpdateChecker.versaoNomeInstalada(context) }
 
     Column(modifier = modifier) {
-        Button(
+        BotaoSecundario(
+            texto = if (verificando) "Verificando…" else "Buscar atualização",
+            icone = if (verificando) null else Icons.Default.SystemUpdate,
+            enabled = !verificando,
+            modifier = Modifier.fillMaxWidth(),
             onClick = {
-                if (verificando) return@Button
                 verificando = true
                 mensagem = null
                 escopo.launch {
@@ -224,29 +271,18 @@ fun BotaoBuscarAtualizacao(
                     verificando = false
                     when {
                         remota == null -> {
-                            mensagem = "Não foi possível verificar. Verifique sua conexão."
+                            mensagem = "Não deu para verificar. Confira a internet."
                         }
                         remota.versaoCodigo > AppUpdateChecker.versaoInstalada(context) -> {
                             atualizacaoEncontrada = remota
                         }
                         else -> {
-                            mensagem = "Você já está na versão mais recente ($versaoInstaladaNome)"
+                            mensagem = "Você já está na versão mais nova ($versaoInstaladaNome)"
                         }
                     }
                 }
-            },
-            enabled = !verificando,
-            modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.buttonColors(containerColor = MeliBlue, contentColor = Color.White)
-        ) {
-            if (verificando) {
-                CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
-                Spacer(Modifier.width(8.dp))
-                Text("Verificando…")
-            } else {
-                Text("🔍 Buscar atualização")
             }
-        }
+        )
 
         mensagem?.let { msg ->
             Spacer(Modifier.height(8.dp))

@@ -22,13 +22,18 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.EventAvailable
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.*
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.*
@@ -52,6 +57,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.controleescalas.app.ui.components.AppTopBar
+import com.controleescalas.app.ui.components.AppCard
+import com.controleescalas.app.ui.components.DivisoriaOpcao
+import com.controleescalas.app.ui.components.GrupoOpcoes
+import com.controleescalas.app.ui.components.LinhaOpcao
+import com.controleescalas.app.ui.components.PremiumBackground
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import com.controleescalas.app.ui.theme.*
 import com.controleescalas.app.ui.viewmodels.AssistenteViewModel
 import com.controleescalas.app.ui.viewmodels.ChatMessage
@@ -209,52 +221,85 @@ fun AssistenteScreen(
         }
     }
 
+    val canSend = !isLoading && (inputText.isNotBlank() || selectedImageUri != null)
+    fun enviar() {
+        if (!canSend) return
+        selectedImageUri?.let { uri ->
+            viewModel.sendMessageWithImage(baseId, inputText.ifBlank { null }, uri)
+            selectedImageUri = null
+            inputText = ""
+        } ?: run {
+            viewModel.sendMessage(inputText, baseId)
+            inputText = ""
+        }
+    }
+
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = {
+            SnackbarHost(snackbarHostState) { dados ->
+                Snackbar(snackbarData = dados, containerColor = TextBlack, contentColor = Color.White)
+            }
+        },
         topBar = {
             AppTopBar(
-                title = "Assistente IA",
-                subtitle = "Online e pronto para ajudar",
-                navigationIcon = Icons.Default.ArrowBack,
+                title = "Assistente",
+                subtitle = "Turno $turno · pergunte ou peça mudanças",
+                navigationIcon = Icons.AutoMirrored.Filled.ArrowBack,
                 onNavigationClick = onBack
             )
         },
         containerColor = Color.Transparent
     ) { paddingValues ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.White)
-                .padding(paddingValues)
-        ) {
+        PremiumBackground(modifier = Modifier.fillMaxSize().padding(top = paddingValues.calculateTopPadding())) {
             Column(modifier = Modifier.fillMaxSize()) {
                 if (messages.isEmpty()) {
-                    Box(
+                    // Início: o que o assistente faz + atalhos que só preenchem o campo
+                    Column(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .weight(1f),
-                        contentAlignment = Alignment.Center
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                            "Assistente IA",
-                            color = MeliBlue,
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            "Pronto para organizar sua escala hoje.",
-                            color = TextBlack,
-                            style = MaterialTheme.typography.bodyLarge
-                        )
-                        Text(
-                            "Dê comandos de voz, digite ou envie uma foto.",
-                            color = TextGrayLightMode.copy(alpha = 0.7f),
-                            style = MaterialTheme.typography.bodySmall
-                        )
+                        AppCard(modifier = Modifier.fillMaxWidth()) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .background(MeliBlue.copy(alpha = 0.12f), CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.AutoAwesome, null, tint = MeliBlue, modifier = Modifier.size(24.dp))
+                                }
+                                Spacer(Modifier.width(14.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        "Como posso ajudar?",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextBlack
+                                    )
+                                    Text(
+                                        "Escreva, fale ou mande a foto da escala. Antes de mudar algo, eu mostro o que vou fazer.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = TextGrayLightMode
+                                    )
+                                }
+                            }
+                        }
+                        GrupoOpcoes("Experimente") {
+                            SUGESTOES_ASSISTENTE.forEachIndexed { idx, (icone, texto) ->
+                                if (idx > 0) DivisoriaOpcao()
+                                LinhaOpcao(icone, texto, null, {
+                                    inputText = texto
+                                    requestFocusAfterSpeech = true
+                                })
+                            }
+                            DivisoriaOpcao()
+                            LinhaOpcao(Icons.Default.AddPhotoAlternate, "Mandar a foto da escala", "Da galeria do celular", {
+                                pickImageLauncher.launch("image/*")
+                            })
                         }
                     }
                 } else {
@@ -264,86 +309,49 @@ fun AssistenteScreen(
                             .weight(1f)
                             .fillMaxWidth(),
                         contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         items(messages) { msg ->
                             MessageBubble(msg = msg)
                         }
                         if (isLoading) {
-                            item {
-                                TypingIndicator()
-                            }
+                            item { TypingIndicator() }
                         }
                     }
                 }
 
-                // Barra de Entrada Flutuante
+                // Barra de escrever
                 Column(
                     modifier = Modifier
-                        .fillMaxWidth().padding(bottom = 116.dp)
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
                         .imePadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // Linha de Ações (fora da barra de texto)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 8.dp, bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        IconButton(
-                            onClick = { launchCamera() },
-                            enabled = !isLoading,
-                            modifier = Modifier
-                                .size(40.dp)
-                                .background(LightSurfaceVariant, CircleShape)
-                        ) {
-                            Icon(Icons.Default.CameraAlt, "Câmera", tint = if (isLoading) TextDisabled else TextBlack, modifier = Modifier.size(20.dp))
-                        }
-                        IconButton(
-                            onClick = { pickImageLauncher.launch("image/*") },
-                            enabled = !isLoading,
-                            modifier = Modifier
-                                .size(40.dp)
-                                .background(LightSurfaceVariant, CircleShape)
-                        ) {
-                            Icon(Icons.Default.AddPhotoAlternate, "Galeria", tint = if (isLoading) TextDisabled else TextBlack, modifier = Modifier.size(20.dp))
-                        }
-                        IconButton(
-                            onClick = { startSpeechRecognition() },
-                            enabled = !isLoading,
-                            modifier = Modifier
-                                .size(40.dp)
-                                .background(LightSurfaceVariant, CircleShape)
-                        ) {
-                            Icon(
-                                Icons.Default.Mic,
-                                if (isListening) "Ouvindo..." else "Falar",
-                                tint = if (isListening) StatusError else if (isLoading) TextDisabled else TextBlack,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        color = LightSurfaceVariant,
-                        shape = RoundedCornerShape(32.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.1f)),
-                        shadowElevation = 12.dp
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(4.dp)
-                        ) {
+                    if (selectedImageUri != null) {
+                        Surface(shape = RoundedCornerShape(12.dp), color = Color.White, shadowElevation = 1.dp) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 8.dp),
+                                modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                Icon(Icons.Default.Image, null, tint = MeliBlue, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Foto anexada", color = TextBlack, style = MaterialTheme.typography.bodyMedium)
+                                IconButton(onClick = { selectedImageUri = null }, modifier = Modifier.size(36.dp)) {
+                                    Icon(Icons.Default.Close, "Tirar foto", tint = TextGrayLightMode, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Surface(
+                            modifier = Modifier.weight(1f),
+                            color = Color.White,
+                            shape = RoundedCornerShape(24.dp),
+                            shadowElevation = 2.dp
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
                                 BasicTextField(
                                     value = inputText,
                                     onValueChange = { inputText = it },
@@ -351,64 +359,57 @@ fun AssistenteScreen(
                                         .weight(1f)
                                         .focusRequester(focusRequester)
                                         .onFocusChanged { onInputFocusChange(it.isFocused) }
-                                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                                        .padding(start = 12.dp, top = 14.dp, bottom = 14.dp, end = 4.dp),
                                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = TextBlack),
                                     cursorBrush = SolidColor(MeliBlue),
-                                    keyboardOptions = KeyboardOptions(
-                                        capitalization = KeyboardCapitalization.Sentences
-                                    ),
+                                    maxLines = 5,
+                                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                                     decorationBox = { inner ->
                                         Box(modifier = Modifier.fillMaxWidth()) {
-                                            if (inputText.isEmpty() && selectedImageUri == null) {
-                                                Text("Fale com o assistente...", color = TextGrayLightMode, style = MaterialTheme.typography.bodyLarge)
+                                            if (inputText.isEmpty()) {
+                                                Text(
+                                                    if (isListening) "Ouvindo…" else "Mensagem",
+                                                    maxLines = 1,
+                                                    color = if (isListening) StatusError else TextGrayLightMode,
+                                                    style = MaterialTheme.typography.bodyLarge
+                                                )
                                             }
                                             inner()
                                         }
                                     }
                                 )
-
-                                val canSend = !isLoading && (inputText.isNotBlank() || selectedImageUri != null)
-                                FloatingActionButton(
-                                    onClick = {
-                                        if (canSend) {
-                                            selectedImageUri?.let { uri ->
-                                                viewModel.sendMessageWithImage(baseId, inputText.ifBlank { null }, uri)
-                                                selectedImageUri = null
-                                                inputText = ""
-                                            } ?: run {
-                                                viewModel.sendMessage(inputText, baseId)
-                                                inputText = ""
-                                            }
-                                        }
-                                    },
-                                    modifier = Modifier.size(44.dp),
-                                    shape = CircleShape,
-                                    containerColor = if (canSend) MeliBlue else LightSurfaceVariant,
-                                    contentColor = if (canSend) Color.White else TextDisabled,
-                                    elevation = FloatingActionButtonDefaults.elevation(0.dp)
-                                ) {
-                                    Icon(Icons.Default.Send, "Enviar", modifier = Modifier.size(20.dp))
+                                IconButton(onClick = { pickImageLauncher.launch("image/*") }, enabled = !isLoading) {
+                                    Icon(Icons.Default.AddPhotoAlternate, "Galeria", tint = if (isLoading) TextDisabled else TextGrayLightMode)
+                                }
+                                IconButton(onClick = { launchCamera() }, enabled = !isLoading) {
+                                    Icon(Icons.Default.CameraAlt, "Câmera", tint = if (isLoading) TextDisabled else TextGrayLightMode)
                                 }
                             }
-
-                            if (selectedImageUri != null) {
-                                Surface(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = MeliBlue.copy(alpha = 0.15f)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(Icons.Default.AddPhotoAlternate, null, tint = MeliBlue, modifier = Modifier.size(18.dp))
-                                        Text("Imagem anexada", color = TextBlack, style = MaterialTheme.typography.bodySmall)
-                                        IconButton(onClick = { selectedImageUri = null }, modifier = Modifier.size(24.dp)) {
-                                            Icon(Icons.Default.Close, "Remover", tint = TextGrayLightMode, modifier = Modifier.size(14.dp))
-                                        }
-                                    }
-                                }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        // Sem texto: microfone. Com texto ou foto: enviar
+                        val modoEnviar = inputText.isNotBlank() || selectedImageUri != null
+                        val corBotao = when {
+                            isListening -> StatusError
+                            modoEnviar && !canSend -> TextDisabled
+                            isLoading -> TextDisabled
+                            else -> MeliBlue
+                        }
+                        Surface(
+                            onClick = { if (modoEnviar) enviar() else startSpeechRecognition() },
+                            enabled = !isLoading,
+                            shape = CircleShape,
+                            color = corBotao,
+                            shadowElevation = 2.dp,
+                            modifier = Modifier.size(52.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    if (modoEnviar) Icons.AutoMirrored.Filled.Send else Icons.Default.Mic,
+                                    if (modoEnviar) "Enviar" else if (isListening) "Ouvindo" else "Falar",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp)
+                                )
                             }
                         }
                     }
@@ -418,53 +419,50 @@ fun AssistenteScreen(
     }
 }
 
+private val SUGESTOES_ASSISTENTE: List<Pair<ImageVector, String>> = listOf(
+    Icons.Default.Groups to "Quem está escalado neste turno?",
+    Icons.Default.EventAvailable to "Quem está disponível hoje?",
+    Icons.Default.PersonAdd to "Coloque um motorista na 1ª onda",
+    Icons.Default.Campaign to "Chame os motoristas da 1ª onda"
+)
+
 @Composable
 fun MessageBubble(msg: ChatMessage) {
     val isUser = msg.role == "user"
     var visible by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { visible = true }
+    val movimentoLigado = rememberMovimentoLigado()
 
     AnimatedVisibility(
         visible = visible,
-        enter = slideInHorizontally(initialOffsetX = { if (isUser) it else -it }) + fadeIn()
+        enter = if (movimentoLigado)
+            slideInVertically(tween(Duracao.Conteudo, easing = MovEaseOut)) { it / 3 } + fadeIn(tween(Duracao.Conteudo))
+        else fadeIn(tween(Duracao.Pequeno))
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
-            verticalAlignment = Alignment.Bottom
+            verticalAlignment = Alignment.Top
         ) {
             if (!isUser) {
                 AvatarIcon(Icons.Default.AutoAwesome, MeliBlue)
                 Spacer(modifier = Modifier.width(8.dp))
             }
-            
             Surface(
-                modifier = Modifier.widthIn(max = 280.dp),
+                modifier = Modifier.widthIn(max = 300.dp),
                 shape = RoundedCornerShape(
-                    topStart = 20.dp, topEnd = 20.dp,
-                    bottomStart = if (isUser) 20.dp else 4.dp,
-                    bottomEnd = if (isUser) 4.dp else 20.dp
+                    topStart = if (isUser) 16.dp else 4.dp, topEnd = if (isUser) 4.dp else 16.dp,
+                    bottomStart = 16.dp, bottomEnd = 16.dp
                 ),
-                color = if (isUser) MeliBlue.copy(alpha = 0.12f) else LightSurfaceVariant,
-                border = androidx.compose.foundation.BorderStroke(
-                    1.dp, 
-                    if (isUser) MeliBlue.copy(alpha = 0.3f) else CardBorderLight
-                )
+                color = if (isUser) MeliBlue else Color.White,
+                shadowElevation = if (isUser) 0.dp else 1.dp
             ) {
                 Text(
                     text = msg.text,
-                    modifier = Modifier.padding(14.dp),
-                    color = TextBlack,
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        lineHeight = 22.sp,
-                        letterSpacing = 0.3.sp
-                    )
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    color = if (isUser) Color.White else TextBlack,
+                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp)
                 )
-            }
-
-            if (isUser) {
-                Spacer(modifier = Modifier.width(8.dp))
-                AvatarIcon(Icons.Default.Person, Color.White.copy(alpha = 0.6f))
             }
         }
     }
@@ -472,15 +470,13 @@ fun MessageBubble(msg: ChatMessage) {
 
 @Composable
 fun AvatarIcon(icon: ImageVector, color: Color) {
-    Surface(
-        modifier = Modifier.size(32.dp),
-        shape = CircleShape,
-        color = LightSurfaceVariant,
-        border = androidx.compose.foundation.BorderStroke(1.dp, color.copy(alpha = 0.2f))
+    Box(
+        modifier = Modifier
+            .size(32.dp)
+            .background(color.copy(alpha = 0.12f), CircleShape),
+        contentAlignment = Alignment.Center
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = color, modifier = Modifier.size(18.dp))
-        }
+        Icon(icon, null, tint = color, modifier = Modifier.size(18.dp))
     }
 }
 
@@ -493,33 +489,42 @@ fun TypingIndicator() {
     fun animateDot(delay: Int): Float {
         return infiniteTransition.animateFloat(
             initialValue = 0f,
-            targetValue = if (movimentoLigado) -10f else 0f,
+            targetValue = if (movimentoLigado) -4f else 0f,
             animationSpec = infiniteRepeatable(
-                animation = tween(600, delayMillis = delay, easing = FastOutSlowInEasing),
+                animation = tween(500, delayMillis = delay, easing = FastOutSlowInEasing),
                 repeatMode = RepeatMode.Reverse
             ),
             label = "dot"
         ).value
     }
 
-    Row(
-        modifier = Modifier.padding(start = 40.dp, top = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Dot(animateDot(0))
-        Dot(animateDot(150))
-        Dot(animateDot(300))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        AvatarIcon(Icons.Default.AutoAwesome, MeliBlue)
+        Spacer(modifier = Modifier.width(8.dp))
+        Surface(
+            shape = RoundedCornerShape(topStart = 4.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 16.dp),
+            color = Color.White,
+            shadowElevation = 1.dp
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Dot(animateDot(0))
+                Dot(animateDot(150))
+                Dot(animateDot(300))
+            }
+        }
     }
 }
 
 @Composable
 fun Dot(offsetY: Float) {
-    Surface(
+    Box(
         modifier = Modifier
-            .size(6.dp)
-            .offset(y = offsetY.dp),
-        shape = CircleShape,
-        color = TextDisabled
-    ) {}
+            .offset(y = offsetY.dp)
+            .size(7.dp)
+            .background(TextGrayLightMode.copy(alpha = 0.6f), CircleShape)
+    )
 }

@@ -147,3 +147,64 @@ fun CartaoPerfil(nome: String, selo: String, detalhe: String? = null) {
         }
     }
 }
+
+/**
+ * Botão secundário no estilo do Logistics ("Ligar", "WhatsApp", "Não consegui
+ * entregar"): fundo claro da cor e texto na cor. O principal continua azul cheio.
+ */
+@Composable
+fun BotaoSecundario(
+    texto: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icone: ImageVector? = null,
+    cor: Color = MeliBlue,
+    enabled: Boolean = true
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.heightIn(min = 48.dp),
+        shape = RoundedCornerShape(8.dp),
+        elevation = null,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = cor.copy(alpha = 0.12f),
+            contentColor = cor,
+            disabledContainerColor = LightSurfaceVariant,
+            disabledContentColor = TextDisabled
+        )
+    ) {
+        if (icone != null) {
+            Icon(icone, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(texto, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** Botão principal: azul cheio, cantos de 8dp, como o "Entregar" do Logistics */
+@Composable
+fun BotaoPrincipal(
+    texto: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icone: ImageVector? = null,
+    cor: Color = MeliBlue,
+    enabled: Boolean = true
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.heightIn(min = 48.dp),
+        shape = RoundedCornerShape(8.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = cor, contentColor = Color.White)
+    ) {
+        if (icone != null) {
+            Icon(icone, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(texto, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}

@@ -34,7 +34,7 @@ private fun pinValido(pin: String) = pin.length in 4..8
 private fun telefoneValido(tel: String) = tel.filter { it.isDigit() }.length >= 10
 
 /** Telefone em formato de leitura: (21) 99999-9999 */
-private fun telefoneLegivel(tel: String): String {
+internal fun telefoneLegivel(tel: String): String {
     val d = tel.filter { it.isDigit() }.let { if (it.length > 11 && it.startsWith("55")) it.drop(2) else it }
     return when (d.length) {
         11 -> "(${d.take(2)}) ${d.substring(2, 7)}-${d.takeLast(4)}"

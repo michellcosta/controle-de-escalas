@@ -2,6 +2,8 @@ package com.controleescalas.app.ui.components
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -81,150 +83,99 @@ fun EditWaveDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Color.White,
-        title = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Editar Onda", color = TextBlack)
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Default.Close, contentDescription = "Fechar", tint = TextGrayLightMode)
-                }
-            }
-        },
+        title = { Text("Editar onda", color = TextBlack, fontWeight = FontWeight.Bold) },
         text = {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Nome da Onda
-                OutlinedTextField(
+                CampoAcesso(
                     value = nome,
                     onValueChange = { nome = it },
-                    label = { Text("Nome da Onda") },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = TextBlack,
-                        unfocusedTextColor = TextBlack,
-                        focusedBorderColor = MeliBlue,
-                        unfocusedBorderColor = CardBorderLight,
-                        focusedLabelColor = MeliBlue,
-                        unfocusedLabelColor = TextGrayLightMode
-                    )
+                    label = "Nome da onda",
+                    erro = nome.isBlank(),
+                    ajuda = if (nome.isBlank()) "Dê um nome para a onda" else null
                 )
-                
-                // Horário (OPCIONAL) com ícone de relógio
-                // ✅ Box clicável envolvendo o TextField para capturar todos os toques
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            // ✅ Desmarcar checkbox automaticamente ao clicar no campo
-                            horarioIndefinido = false
-                            showTimePicker = true
-                        }
+
+                // Horário: toque abre o relógio; a chave deixa sem horário
+                Surface(
+                    onClick = {
+                        horarioIndefinido = false
+                        showTimePicker = true
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color.White,
+                    border = BorderStroke(1.dp, CardBorderLight),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    OutlinedTextField(
-                        value = horario,
-                        onValueChange = { 
-                            horario = it
-                            if (it.isNotBlank()) {
-                                horarioIndefinido = false
-                            }
-                        },
-                        label = { Text("Horário (HH:MM)") },
-                        placeholder = { Text("indefinido") },
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = false, // ✅ Desabilitar completamente para que o Box capture os toques
-                        readOnly = true, // ✅ Tornar somente leitura
-                        trailingIcon = {
-                            // ✅ Ícone de relógio que também abre o TimePicker
-                            IconButton(
-                                onClick = {
-                                    // ✅ Desmarcar checkbox automaticamente ao clicar no ícone
-                                    horarioIndefinido = false
-                                    showTimePicker = true
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.AccessTime,
-                                    contentDescription = "Selecionar horário",
-                                    tint = if (horarioIndefinido) TextDisabled else MeliBlue
-                                )
-                            }
-                        },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = TextBlack,
-                            unfocusedTextColor = TextBlack,
-                            focusedBorderColor = MeliBlue,
-                            unfocusedBorderColor = CardBorderLight,
-                            focusedLabelColor = MeliBlue,
-                            unfocusedLabelColor = TextGrayLightMode,
-                            disabledTextColor = TextGrayLightMode,
-                            disabledBorderColor = CardBorderLight,
-                            disabledLabelColor = TextGrayLightMode.copy(alpha = 0.7f)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.AccessTime,
+                            contentDescription = null,
+                            tint = if (horarioIndefinido) TextDisabled else MeliBlue
                         )
-                    )
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Horário", style = MaterialTheme.typography.bodySmall, color = TextGrayLightMode)
+                            Text(
+                                if (horarioIndefinido || horario.isBlank()) "Sem horário" else horario,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = if (horarioIndefinido || horario.isBlank()) TextGrayLightMode else TextBlack
+                            )
+                        }
+                        Text("Escolher", color = MeliBlue, fontWeight = FontWeight.SemiBold)
+                    }
                 }
-                
-                // ✅ NOVO: Checkbox para definir horário como indefinido
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Start
-                ) {
-                    Checkbox(
+
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        "Sem horário definido",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextBlack,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
                         checked = horarioIndefinido,
                         onCheckedChange = {
                             horarioIndefinido = it
-                            if (it) {
-                                horario = "" // Limpar horário quando marcado
-                            }
+                            if (it) horario = ""
                         },
-                        colors = CheckboxDefaults.colors(
-                            checkedColor = MeliBlue,
-                            uncheckedColor = TextGrayLightMode
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = MeliBlue,
+                            uncheckedThumbColor = Color.White,
+                            uncheckedTrackColor = CardBorderLight,
+                            uncheckedBorderColor = Color.Transparent
                         )
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Horário indefinido",
-                        color = TextBlack,
-                        style = MaterialTheme.typography.bodyMedium
                     )
                 }
             }
         },
         confirmButton = {
-            Button(
+            TextButton(
                 onClick = {
-                    // ✅ Mudança: Apenas nome é obrigatório, horário é opcional
+                    // Só o nome é obrigatório; horário é opcional
                     if (nome.isNotBlank()) {
-                        // Se checkbox marcado, garantir que horário está vazio
-                        val horarioFinal = if (horarioIndefinido) "" else horario
-                        onSave(nome, horarioFinal, onda.tipo)
+                        onSave(nome.trim(), if (horarioIndefinido) "" else horario, onda.tipo)
                     }
                 },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MeliBlue,
-                    contentColor = Color.White
-                )
+                enabled = nome.isNotBlank()
             ) {
-                Text("SALVAR", fontWeight = FontWeight.Bold)
+                Text("Salvar", color = if (nome.isNotBlank()) MeliBlue else TextDisabled, fontWeight = FontWeight.SemiBold)
             }
         },
         dismissButton = {
             TextButton(onClick = {
-                // ✅ Restaurar estado original da checkbox ao cancelar
+                // Volta tudo ao que era antes de abrir
                 horarioIndefinido = horarioIndefinidoInicial
                 horario = if (horarioIndefinidoInicial) "" else onda.horario
                 nome = onda.nome
                 onDismiss()
             }) {
-                Text("CANCELAR", color = TextGrayLightMode)
+                Text("Cancelar", color = TextGrayLightMode)
             }
         }
     )
@@ -249,7 +200,7 @@ fun TimePickerDialog(
         onDismissRequest = onDismiss,
         containerColor = Color.White,
         title = {
-            Text("Selecionar Horário", color = TextBlack, fontWeight = FontWeight.Bold)
+            Text("Escolher horário", color = TextBlack, fontWeight = FontWeight.Bold)
         },
         text = {
             Column(
@@ -277,22 +228,13 @@ fun TimePickerDialog(
             }
         },
         confirmButton = {
-            Button(
-                onClick = {
-                    // ✅ Usar valores diretamente do timePickerState
-                    onTimeSelected(timePickerState.hour, timePickerState.minute)
-                },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MeliBlue,
-                    contentColor = Color.White
-                )
-            ) {
-                Text("OK", fontWeight = FontWeight.Bold)
+            TextButton(onClick = { onTimeSelected(timePickerState.hour, timePickerState.minute) }) {
+                Text("OK", color = MeliBlue, fontWeight = FontWeight.SemiBold)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("CANCELAR", color = TextGrayLightMode)
+                Text("Cancelar", color = TextGrayLightMode)
             }
         }
     )

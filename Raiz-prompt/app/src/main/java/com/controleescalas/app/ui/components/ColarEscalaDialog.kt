@@ -172,7 +172,7 @@ fun ColarEscalaDialog(
 
     DialogoAnimado(
         onDismiss = onDismiss,
-        titulo = "Colar escala (texto)",
+        titulo = "Colar escala",
         subtitulo = "Turno $turno · mensagem do WhatsApp",
         icone = Icons.Default.ContentPaste,
         ocupado = ocupado,
@@ -188,6 +188,7 @@ fun ColarEscalaDialog(
                     value = texto,
                     onValueChange = { texto = it },
                     label = { Text("Cole o texto da escala aqui") },
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 140.dp, max = 220.dp),
@@ -200,47 +201,23 @@ fun ColarEscalaDialog(
                     )
                 )
 
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    val interacaoLocal = remember { MutableInteractionSource() }
-                    Button(
+                    BotaoPrincipal(
+                        texto = "Analisar texto",
                         onClick = { analisarLocal() },
                         enabled = texto.isNotBlank() && !ocupado,
-                        interactionSource = interacaoLocal,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MeliBlue,
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .pressionar(interacaoLocal, habilitado = texto.isNotBlank() && !ocupado)
-                    ) {
-                        Text("ANALISAR TEXTO", fontWeight = FontWeight.Bold)
-                    }
-                    val interacaoIA = remember { MutableInteractionSource() }
-                    OutlinedButton(
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    BotaoSecundario(
+                        texto = if (analisandoIA) "Analisando…" else "Analisar com IA",
+                        icone = if (analisandoIA) null else Icons.Default.Psychology,
                         onClick = { analisarIA() },
                         enabled = texto.isNotBlank() && !ocupado,
-                        interactionSource = interacaoIA,
-                        modifier = Modifier
-                            .weight(1f)
-                            .pressionar(interacaoIA, habilitado = texto.isNotBlank() && !ocupado)
-                    ) {
-                        if (analisandoIA) {
-                            CircularProgressIndicator(
-                                color = MeliBlue,
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp
-                            )
-                        } else {
-                            Icon(Icons.Default.Psychology, null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("ANALISAR COM IA")
-                        }
-                    }
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
 
                 AnimatedVisibility(
@@ -282,7 +259,7 @@ fun ColarEscalaDialog(
                     ) {
                         ChipResumo("${ondas.size} ondas", destaque = true)
                         ChipResumo("$totalItens itens")
-                        if (totalLivres > 0) ChipResumo("$totalLivres LIVRE")
+                        if (totalLivres > 0) ChipResumo(if (totalLivres == 1) "1 rota livre" else "$totalLivres rotas livres")
                         ChipResumo("via $fonte")
                     }
 
@@ -338,7 +315,7 @@ fun ColarEscalaDialog(
                                     Text(
                                         buildString {
                                             append("${item.vaga.ifBlank { "--" }} · ${item.rota}")
-                                            append(if (item.nome.isNotBlank()) " · ${item.nome}" else " · LIVRE")
+                                            append(if (item.nome.isNotBlank()) " · ${item.nome}" else " · livre")
                                             if (!item.nota.isNullOrBlank()) append(" (${item.nota})")
                                         },
                                         fontSize = 12.sp,
@@ -353,7 +330,7 @@ fun ColarEscalaDialog(
 
                 Text(
                     "Aplicar substitui as ondas do turno. Motoristas são vinculados pelo nome; " +
-                        "sem vínculo, a rota fica LIVRE para você completar.",
+                        "sem vínculo, a rota fica livre para você completar.",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextGrayLightMode
                 )
@@ -363,7 +340,7 @@ fun ColarEscalaDialog(
             TextButton(
                 onClick = { if (!ocupado) onDismiss() }
             ) {
-                Text("CANCELAR", color = TextGrayLightMode)
+                Text("Cancelar", color = TextGrayLightMode)
             }
             val interacaoAplicar = remember { MutableInteractionSource() }
             val podeAplicar = ondasResultado != null && ondasResultado!!.any { it.itens.isNotEmpty() }
@@ -384,7 +361,7 @@ fun ColarEscalaDialog(
                     .weight(1f)
                     .pressionar(interacaoAplicar, habilitado = podeAplicar)
             ) {
-                Text("APLICAR", fontWeight = FontWeight.Bold)
+                Text("Aplicar escala", fontWeight = FontWeight.SemiBold)
             }
         }
     )
