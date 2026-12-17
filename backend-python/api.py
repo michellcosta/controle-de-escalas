@@ -811,7 +811,9 @@ def _monetizacao_ativa() -> bool:
 
 def _status_inicial(base_id: str, motorista_id: str) -> dict:
     return {
-        "id": motorista_id, "motoristaId": motorista_id, "baseId": base_id,
+        # Sem campo "id": o app lê o id do documento (@DocumentId) e o Firestore
+        # rejeita o documento se existir um campo com o mesmo nome.
+        "motoristaId": motorista_id, "baseId": base_id,
         "estado": "A_CAMINHO", "mensagem": "Aguardando instruções",
         "vagaAtual": None, "rotaAtual": None, "inicioCarregamento": None,
         "fimCarregamento": None, "confirmadoEm": None, "atualizadoEm": _agora_ms(),
