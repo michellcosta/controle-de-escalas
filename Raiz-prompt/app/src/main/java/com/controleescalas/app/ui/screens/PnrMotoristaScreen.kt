@@ -108,7 +108,7 @@ fun PnrDetalheScreen(baseId: String, pnrId: String, viewModel: PnrViewModel, onV
             pnr == null -> AvisoVazio("PNR não encontrado", "Ele pode ter sido excluído pelo admin.")
             else -> LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = bordasPnr()) {
                 item {
-                    CartaoPnr(pnr, mostrarMotorista = false) {
+                    CartaoPnr(pnr) {
                         if (!pnr.visto) {
                             BotaoPrincipal(
                                 texto = "Estou ciente",
@@ -168,6 +168,7 @@ internal fun TelaPnr(
         }
     }
     Scaffold(
+        modifier = Modifier.imePadding(),
         containerColor = Color.Transparent,
         topBar = {
             AppTopBar(
@@ -209,7 +210,7 @@ internal fun AvisoVazio(titulo: String, texto: String) {
 }
 
 @Composable
-internal fun CartaoPnr(pnr: Pnr, mostrarMotorista: Boolean, acoes: @Composable ColumnScope.() -> Unit) {
+internal fun CartaoPnr(pnr: Pnr, acoes: @Composable ColumnScope.() -> Unit) {
     val context = LocalContext.current
     AppCard(modifier = Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -233,7 +234,6 @@ internal fun CartaoPnr(pnr: Pnr, mostrarMotorista: Boolean, acoes: @Composable C
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 )
             }
-            if (mostrarMotorista) DadoPnr("Motorista", pnr.motoristaNome)
             DadoPnr("Cliente", pnr.clienteNome)
             DadoPnr("Contato", telefoneLegivel(pnr.clienteContato))
             DadoPnr("Endereço", pnr.clienteEndereco)

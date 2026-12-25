@@ -27,6 +27,9 @@ data class RascunhoPnr(
     val clienteContato: String = "",
     val clienteEndereco: String = ""
 ) {
+    val vazio: Boolean
+        get() = copy(id = "") == RascunhoPnr(id = "")
+
     /** Mesmas exigências do backend (_validar_caso_pnr). */
     val completo: Boolean
         get() = motoristaId.isNotBlank() && valorCentavos in 1..10_000_000 && clienteNome.isNotBlank() &&

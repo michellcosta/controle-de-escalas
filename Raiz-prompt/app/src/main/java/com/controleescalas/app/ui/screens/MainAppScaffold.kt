@@ -42,6 +42,7 @@ private const val ROTA_EQUIPE = "admin_equipe"
 private const val ROTA_QUINZENA = "quinzena_list"
 private const val ROTA_PNR = "admin_pnr"
 private const val ROTA_PNR_NOVO = "admin_pnr_novo"
+private const val ROTA_PNR_DO_MOTORISTA = "admin_pnr_motorista"
 private const val ROTA_QUINZENA_MOTORISTA = "quinzena_motorista"
 
 private val ABAS = listOf(BottomNavItem.Operation, BottomNavItem.Availability, BottomNavItem.Configuration)
@@ -261,7 +262,17 @@ fun MainAppScaffold(
                             baseId = baseId,
                             viewModel = viewModel<PnrViewModel>(entrada),
                             onNovo = { navController.navigate(ROTA_PNR_NOVO) },
+                            onMotorista = { id -> navController.navigate("$ROTA_PNR_DO_MOTORISTA/$id") },
                             onVoltar = { navController.popBackStack() }
+                        )
+                    }
+                    composable("$ROTA_PNR_DO_MOTORISTA/{motoristaId}") { entrada ->
+                        val listaEntry = remember(entrada) { navController.getBackStackEntry(ROTA_PNR) }
+                        PnrDoMotoristaScreen(
+                            baseId = baseId,
+                            motoristaId = entrada.arguments?.getString("motoristaId").orEmpty(),
+                            viewModel = viewModel<PnrViewModel>(listaEntry),
+                            onVoltar = { navController.popBackStack(ROTA_PNR, false) }
                         )
                     }
                     composable(ROTA_PNR_NOVO) { entrada ->

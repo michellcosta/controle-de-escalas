@@ -49,7 +49,7 @@ private fun rotuloPapel(papel: String) = when (papel) {
     else -> "Motorista"
 }
 
-private fun rotuloModalidade(m: String) = when (m.uppercase()) {
+internal fun rotuloModalidade(m: String) = when (m.uppercase()) {
     "FROTA" -> "Frota"
     "PASSEIO" -> "Passeio"
     "DEDICADO" -> "Dedicado"

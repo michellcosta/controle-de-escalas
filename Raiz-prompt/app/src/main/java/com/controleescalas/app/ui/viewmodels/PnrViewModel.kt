@@ -1,5 +1,13 @@
 package com.controleescalas.app.ui.viewmodels
 
+import android.content.ContentResolver
+import android.content.Context
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.net.Uri
+import android.os.Build
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.controleescalas.app.data.Repository
@@ -9,6 +17,7 @@ import com.controleescalas.app.data.models.Pnr
 import com.controleescalas.app.data.models.RascunhoPnr
 import com.controleescalas.app.data.repositories.PnrRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,7 +25,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.Collator
+import java.util.Locale
 import java.util.UUID
+
+/** Ordem de A a Z do português: "Ágata" junto de "Ana", não no fim. */
+val ORDEM_ALFABETICA: Comparator<Any> = Collator.getInstance(Locale("pt", "BR"))
 
 class PnrViewModel : ViewModel() {
     private val repository = PnrRepository()
@@ -89,12 +104,54 @@ class PnrViewModel : ViewModel() {
     }
 
     // ==== NOVO ENVIO (admin) ====
-    // A leitura da imagem vai entrar aqui: ela só precisa chamar
-    // adicionarRascunhos com um RascunhoPnr por caso encontrado. A imagem não é
-    // enviada nem guardada; o admin confere os rascunhos e envia os dados.
+    // A imagem fica só neste aparelho, enquanto o envio está aberto, para o admin
+    // consultar. A leitura automática vai entrar em escolherImagem: basta chamar
+    // adicionarRascunhos com um RascunhoPnr por caso encontrado.
+
+    private val _imagem = MutableStateFlow<ImageBitmap?>(null)
+    val imagem = _imagem.asStateFlow()
+
+    fun escolherImagem(context: Context, uri: Uri) {
+        val resolver = context.applicationContext.contentResolver
+        viewModelScope.launch {
+            val lida = withContext(Dispatchers.IO) { runCatching { abrirImagem(resolver, uri) } }
+            lida.onSuccess { _imagem.value = it }
+                .onFailure { _mensagem.value = "Não deu para abrir a imagem. Escolha outra." }
+        }
+    }
+
+    /** Reduz para no máximo ~3000 px: legível com zoom sem estourar a memória. */
+    private fun abrirImagem(resolver: ContentResolver, uri: Uri): ImageBitmap {
+        fun reducao(maior: Int): Int { var n = 1; while (maior / n > 3000) n *= 2; return n }
+        val bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { dec, info, _ ->
+                dec.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                dec.setTargetSampleSize(reducao(maxOf(info.size.width, info.size.height)))
+            }
+        } else {
+            val op = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            resolver.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, op) }
+            op.inSampleSize = reducao(maxOf(op.outWidth, op.outHeight))
+            op.inJustDecodeBounds = false
+            checkNotNull(resolver.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, op) })
+        }
+        return bitmap.asImageBitmap()
+    }
 
     private val _rascunhos = MutableStateFlow<List<RascunhoPnr>>(emptyList())
     val rascunhos = _rascunhos.asStateFlow()
+
+    /** Caso aberto no formulário. Fica aqui, não na tela, para não se perder. */
+    private val _editando = MutableStateFlow<RascunhoPnr?>(null)
+    val editando = _editando.asStateFlow()
+
+    fun editar(r: RascunhoPnr) { _editando.value = r }
+
+    /** Sair do formulário nunca joga fora o que foi digitado. */
+    fun fecharEdicao() {
+        _editando.value?.takeIf { !it.vazio }?.let(::salvarRascunho)
+        _editando.value = null
+    }
 
     private val _motoristas = MutableStateFlow<List<AdminMotoristaCardData>>(emptyList())
     val motoristas = _motoristas.asStateFlow()
@@ -110,7 +167,7 @@ class PnrViewModel : ViewModel() {
         viewModelScope.launch {
             _motoristas.value = Repository().getMotoristas(baseId)
                 .filter { it.papel == "motorista" }
-                .sortedBy { it.nome.lowercase() }
+                .sortedWith(compareBy(ORDEM_ALFABETICA) { it.nome })
         }
     }
 
@@ -118,13 +175,17 @@ class PnrViewModel : ViewModel() {
 
     fun adicionarRascunhos(novos: List<RascunhoPnr>) = _rascunhos.update { it + novos }
 
-    fun salvarRascunho(r: RascunhoPnr) = _rascunhos.update { lista ->
+    private fun salvarRascunho(r: RascunhoPnr) = _rascunhos.update { lista ->
         if (lista.any { it.id == r.id }) lista.map { if (it.id == r.id) r else it } else lista + r
     }
 
     fun removerRascunho(id: String) = _rascunhos.update { lista -> lista.filterNot { it.id == id } }
 
-    fun descartarRascunhos() { _rascunhos.value = emptyList() }
+    fun descartarEnvio() {
+        _rascunhos.value = emptyList()
+        _editando.value = null
+        _imagem.value = null
+    }
 
     fun enviar(baseId: String, aoConcluir: () -> Unit) {
         val casos = _rascunhos.value
@@ -140,7 +201,7 @@ class PnrViewModel : ViewModel() {
                 return@launch
             }
             envio = null
-            _rascunhos.value = emptyList()
+            descartarEnvio()
             val semAviso = r.dados.optJSONArray("semAviso")
                 ?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
             val enviados = if (casos.size == 1) "PNR enviado." else "${casos.size} PNRs enviados."
