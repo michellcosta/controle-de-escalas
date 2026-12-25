@@ -38,6 +38,7 @@ class NotificationService(private val context: Context) {
         const val TYPE_MOTORISTA_UPDATE = "motorista_update"
         const val TYPE_DISPONIBILIDADE_UPDATE = "disponibilidade_update"
         const val TYPE_GENERIC = "generic"
+        const val TYPE_PNR = "pnr"
         const val TYPE_SUPERADMIN_NOVA_BASE = "superadmin_nova_base"
         const val TYPE_SUPERADMIN_NOVO_FEEDBACK = "superadmin_novo_feedback"
         

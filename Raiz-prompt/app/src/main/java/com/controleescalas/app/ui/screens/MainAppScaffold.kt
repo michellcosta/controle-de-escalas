@@ -34,11 +34,14 @@ import com.controleescalas.app.ui.viewmodels.AdminViewModel
 import com.controleescalas.app.ui.viewmodels.DevolucaoViewModel
 import com.controleescalas.app.ui.viewmodels.DisponibilidadeViewModel
 import com.controleescalas.app.ui.viewmodels.OperationalViewModel
+import com.controleescalas.app.ui.viewmodels.PnrViewModel
 import com.controleescalas.app.ui.viewmodels.QuinzenaViewModel
 
 private const val ROTA_LOCAL = "admin_local"
 private const val ROTA_EQUIPE = "admin_equipe"
 private const val ROTA_QUINZENA = "quinzena_list"
+private const val ROTA_PNR = "admin_pnr"
+private const val ROTA_PNR_NOVO = "admin_pnr_novo"
 private const val ROTA_QUINZENA_MOTORISTA = "quinzena_motorista"
 
 private val ABAS = listOf(BottomNavItem.Operation, BottomNavItem.Availability, BottomNavItem.Configuration)
@@ -196,6 +199,7 @@ fun MainAppScaffold(
                             onUserManagementClick = { navController.navigate(ROTA_EQUIPE) },
                             onQuinzenaClick = { navController.navigate(ROTA_QUINZENA) },
                             onDevolucaoClick = { navController.navigate(Routes.AdminDevolucoes.route) },
+                            onPnrClick = { navController.navigate(ROTA_PNR) },
                             onPlanosClick = { navController.navigate(Routes.Planos.route) },
                             showPlanosButton = planosHabilitados,
                             onFeedbackClick = { navController.navigate(Routes.AdminFeedback.route) },
@@ -247,6 +251,25 @@ fun MainAppScaffold(
                             baseId = baseId,
                             adminId = userId,
                             onBack = { navController.popBackStack() }
+                        )
+                    }
+
+                    // PNR: lista e envio compartilham o ViewModel (a mensagem de
+                    // "enviado" aparece ao voltar para a lista)
+                    composable(ROTA_PNR) { entrada ->
+                        PnrAdminScreen(
+                            baseId = baseId,
+                            viewModel = viewModel<PnrViewModel>(entrada),
+                            onNovo = { navController.navigate(ROTA_PNR_NOVO) },
+                            onVoltar = { navController.popBackStack() }
+                        )
+                    }
+                    composable(ROTA_PNR_NOVO) { entrada ->
+                        val listaEntry = remember(entrada) { navController.getBackStackEntry(ROTA_PNR) }
+                        PnrNovoScreen(
+                            baseId = baseId,
+                            viewModel = viewModel<PnrViewModel>(listaEntry),
+                            onVoltar = { navController.popBackStack(ROTA_PNR, false) }
                         )
                     }
 

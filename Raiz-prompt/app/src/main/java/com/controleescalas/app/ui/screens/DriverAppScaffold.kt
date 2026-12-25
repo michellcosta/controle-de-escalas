@@ -65,11 +65,16 @@ import com.controleescalas.app.ui.components.AppButton
 import com.controleescalas.app.ui.components.SectionHeader
 import com.controleescalas.app.ui.theme.*
 import com.controleescalas.app.ui.viewmodels.DisponibilidadeViewModel
+import com.controleescalas.app.ui.viewmodels.PnrViewModel
+import com.controleescalas.app.data.DestinoNotificacao
+import com.controleescalas.app.data.NotificationService
 import com.controleescalas.app.ui.viewmodels.QuinzenaViewModel
 import com.controleescalas.app.ui.viewmodels.DriverViewModel
 import com.controleescalas.app.data.repositories.EscalaRepository
 import kotlinx.coroutines.launch
 import androidx.lifecycle.viewmodel.compose.viewModel
+
+private const val ROTA_PNR_MOTORISTA = "driver_pnr"
 
 /**
  * Scaffold principal para o app dos motoristas com navegação inferior
@@ -109,6 +114,7 @@ fun DriverAppScaffold(
     val motoristaNome by viewModel.motoristaNome.collectAsState()
     val nestedComTopoProprio = currentRoute == "driver_identificacao"
         || currentRoute == "driver_devolucao"
+        || currentRoute?.startsWith(ROTA_PNR_MOTORISTA) == true
         || currentRoute == "driver_devolucao_historico"
         || currentRoute?.startsWith("driver_devolucao_detalhes") == true
     val isSubtela = nestedComTopoProprio || currentRoute == "driver_quinzena"
@@ -118,7 +124,20 @@ fun DriverAppScaffold(
     val minhaDisponibilidadeMenu by disponibilidadeViewModel.minhaDisponibilidade.collectAsState()
     val turnosDaBaseMenu by disponibilidadeViewModel.turnosDaBase.collectAsState()
     val statusMenu by viewModel.statusInfo.collectAsState()
+    val pnrViewModel: PnrViewModel = viewModel()
+    val pnrs by pnrViewModel.pnrs.collectAsState()
+    val pnrsPendentes = pnrs.orEmpty().count { !it.visto }
+    // Tocou na notificação de PNR: abre direto na tela
+    val destino by DestinoNotificacao.pendente.collectAsState()
+    val navegacaoPronta = currentRoute != null // navegar antes disso derruba o app
+    LaunchedEffect(destino, navegacaoPronta) {
+        if (navegacaoPronta && destino == NotificationService.TYPE_PNR) {
+            DestinoNotificacao.pendente.value = null
+            navController.navigate(ROTA_PNR_MOTORISTA) { launchSingleTop = true }
+        }
+    }
     val comAviso = buildSet {
+        if (pnrsPendentes > 0) add(DriverNavItem.Home.route)
         // Turno de amanhã ainda sem resposta
         if (turnosDaBaseMenu.isNotEmpty() &&
             turnosDaBaseMenu.any { minhaDisponibilidadeMenu?.estadoNoTurno(it) == null }
@@ -142,6 +161,7 @@ fun DriverAppScaffold(
         viewModel.observeEscalaMotorista(motoristaId, baseId)
         viewModel.observeStatusMotorista(motoristaId, baseId)
         viewModel.loadDriverData(motoristaId, baseId)
+        pnrViewModel.observarMotorista(baseId, motoristaId)
         disponibilidadeViewModel.carregarTurnosDaBase(baseId)
         disponibilidadeViewModel.carregarMinhaDisponibilidade(baseId, motoristaId)
     }
@@ -204,6 +224,8 @@ fun DriverAppScaffold(
                     espacoInferior = paddingValues.calculateBottomPadding(),
                     onQuinzena = { navController.navigate("driver_quinzena") },
                     onDevolucao = { navController.navigate("driver_devolucao") },
+                    pnrs = pnrs.orEmpty(),
+                    onPnr = { navController.navigate(ROTA_PNR_MOTORISTA) },
                     onIdentificacao = { navController.navigate("driver_identificacao") }
                 )
             }
@@ -295,6 +317,24 @@ fun DriverAppScaffold(
                 )
             }
             
+            composable(ROTA_PNR_MOTORISTA) {
+                PnrMotoristaScreen(
+                    baseId = baseId,
+                    motoristaId = motoristaId,
+                    viewModel = pnrViewModel,
+                    onAbrir = { id -> navController.navigate("$ROTA_PNR_MOTORISTA/$id") },
+                    onVoltar = { navController.popBackStack() }
+                )
+            }
+            composable("$ROTA_PNR_MOTORISTA/{pnrId}") { entrada ->
+                PnrDetalheScreen(
+                    baseId = baseId,
+                    pnrId = entrada.arguments?.getString("pnrId").orEmpty(),
+                    viewModel = pnrViewModel,
+                    onVoltar = { navController.popBackStack() }
+                )
+            }
+
             // Rota para Histórico de Devoluções
             composable("driver_devolucao_historico") {
                 val devolucaoViewModel: com.controleescalas.app.ui.viewmodels.DevolucaoViewModel = viewModel()
@@ -416,6 +456,8 @@ fun DriverHomeContent(
     espacoInferior: androidx.compose.ui.unit.Dp = 100.dp,
     onQuinzena: () -> Unit = {},
     onDevolucao: () -> Unit = {},
+    pnrs: List<com.controleescalas.app.data.models.Pnr> = emptyList(),
+    onPnr: () -> Unit = {},
     onIdentificacao: () -> Unit = {}
 ) {
     val minhaQuinzena by (quinzenaViewModel?.minhaQuinzena ?: kotlinx.coroutines.flow.MutableStateFlow(null)).collectAsState()
@@ -474,10 +516,12 @@ fun DriverHomeContent(
                         if (escalaInfo != null) {
                             StatusCard(statusInfo = statusInfo, mostrarBotoes = false)
                         }
+                        if (pnrs.isNotEmpty()) TotalPnrCard(pnrs, onPnr)
                         EscalaCompactCard(escalaInfo = escalaInfo)
                         AtalhosMotorista(
                             onQuinzena = onQuinzena,
                             onDevolucao = onDevolucao,
+                            onPnr = onPnr,
                             onIdentificacao = onIdentificacao
                         )
                         if (quinzenaViewModel != null) {

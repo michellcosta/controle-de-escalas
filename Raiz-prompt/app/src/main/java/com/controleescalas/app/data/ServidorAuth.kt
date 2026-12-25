@@ -2,6 +2,7 @@ package com.controleescalas.app.data
 
 import android.util.Log
 import com.controleescalas.app.BuildConfig
+import com.controleescalas.app.data.models.RascunhoPnr
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
@@ -10,6 +11,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
@@ -147,6 +149,22 @@ object ServidorAuth {
             .put("pin", pin)
             .put("papel", papel)
             .put("modalidade", modalidade)
+    )
+
+    /** Repetir com o mesmo envioId não duplica. */
+    suspend fun criarPnrs(baseId: String, envioId: String, casos: List<RascunhoPnr>) = chamar(
+        "/pnr/criar",
+        JSONObject()
+            .put("baseId", baseId)
+            .put("envioId", envioId)
+            .put("casos", JSONArray(casos.map {
+                JSONObject()
+                    .put("motoristaId", it.motoristaId)
+                    .put("valorCentavos", it.valorCentavos)
+                    .put("clienteNome", it.clienteNome)
+                    .put("clienteContato", it.clienteContato)
+                    .put("clienteEndereco", it.clienteEndereco)
+            }))
     )
 
     /** Campos null não mudam. ativo=false desativa o usuário. */

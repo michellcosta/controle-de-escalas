@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.controleescalas.app.data.AppUpdateChecker
 import com.controleescalas.app.data.AtualizacaoRemota
+import com.controleescalas.app.data.DestinoNotificacao
 import com.controleescalas.app.data.SessionManager
 import com.controleescalas.app.navigation.AppNavHost
 import com.controleescalas.app.ui.components.PremiumBackground
@@ -65,8 +66,15 @@ import kotlinx.coroutines.launch
  * - LocationConfigScreen (pinos de GPS)
  */
 class MainActivity : ComponentActivity() {
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        DestinoNotificacao.ler(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Só na abertura de verdade: ao recriar a tela o intent é o mesmo
+        if (savedInstanceState == null) DestinoNotificacao.ler(intent)
         setContent {
             var showBackgroundLocationDialog by remember { mutableStateOf(false) }
             var showBatteryOptimizationDialog by remember { mutableStateOf(false) }

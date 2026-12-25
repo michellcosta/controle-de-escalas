@@ -38,6 +38,7 @@ fun AdminPanelScreen(
     onPlanosClick: () -> Unit = {},
     showPlanosButton: Boolean = false,
     onFeedbackClick: () -> Unit = {},
+    onPnrClick: () -> Unit = {},
     onLogout: () -> Unit = {}
 ) {
     var showSobreApp by remember { mutableStateOf(false) }
@@ -118,6 +119,10 @@ fun AdminPanelScreen(
                     LinhaOpcao(Icons.Default.CalendarMonth, "Quinzena", "Turnos trabalhados por motorista", onQuinzenaClick)
                     DivisoriaOpcao()
                     LinhaOpcao(Icons.Default.Inventory2, "Devoluções", "Pacotes devolvidos pelos motoristas", onDevolucaoClick)
+                    if (userRole == "admin" || userRole == "superadmin") {
+                        DivisoriaOpcao()
+                        LinhaOpcao(Icons.Default.ReportProblem, "PNR", "Cliente pagou e não recebeu", onPnrClick)
+                    }
                 }
 
                 GrupoOpcoes(titulo = "Ajustes") {

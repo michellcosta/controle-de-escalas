@@ -99,6 +99,7 @@ class ControleEscalasMessagingService : FirebaseMessagingService() {
                 val sacas = data["sacas"]?.toIntOrNull()
                 NotificationService(this).sendEscalaUpdateNotification(motoristaId, motoristaNome, onda, vaga, rota, sacas)
             }
+            "pnr" -> NotificationService(this).sendLocalNotification(title, message, NotificationService.TYPE_PNR)
             else -> {
                 NotificationService(this).sendLocalNotification(title, message)
             }

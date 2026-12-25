@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.LocalParking
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Place
@@ -485,6 +486,7 @@ private fun CodigoGrande(rotulo: String, valor: String, modifier: Modifier = Mod
 fun AtalhosMotorista(
     onQuinzena: () -> Unit,
     onDevolucao: () -> Unit,
+    onPnr: () -> Unit,
     onIdentificacao: () -> Unit
 ) {
     Row(
@@ -493,6 +495,7 @@ fun AtalhosMotorista(
     ) {
         AtalhoRedondo(Icons.Default.CalendarMonth, "Quinzena", onQuinzena)
         AtalhoRedondo(Icons.Default.Inventory2, "Devolução", onDevolucao)
+        AtalhoRedondo(Icons.Default.ReportProblem, "PNR", onPnr)
         // Identificação oculta por enquanto: não está em uso
     }
 }
