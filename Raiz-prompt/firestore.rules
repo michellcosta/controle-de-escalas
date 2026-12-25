@@ -37,6 +37,11 @@ service cloud.firestore {
              (versaoOk() && papelNa(baseId) in ['admin', 'auxiliar', 'ajudante', 'superadmin']);
     }
 
+    function admin(baseId) {
+      return superadmin() ||
+             (versaoOk() && papelNa(baseId) in ['admin', 'superadmin']);
+    }
+
     // O próprio usuário (doc bases/{baseId}/motoristas/{motoristaId})
     function souEu(baseId, motoristaId) {
       return versaoOk() && motoristaId != '' &&
@@ -90,7 +95,22 @@ service cloud.firestore {
       // Fallback legado de token FCM
       match /usuarios/{userId} {
         allow read: if membro(baseId);
-        allow write: if equipe(baseId) || souEu(baseId, userId);
+        allow write: if superadmin();
+        allow update: if souEu(baseId, userId) && soMudou(['fcmToken']);
+      }
+
+      // PNR (paguei e não recebi): tem telefone e endereço de cliente, então
+      // só os admins e o motorista do caso leem. Criar é pelo backend
+      // (/pnr/criar); o motorista só confirma que está ciente, uma vez.
+      match /pnrs/{pnrId} {
+        allow read: if admin(baseId) || souEu(baseId, resource.data.motoristaId);
+        allow update: if souEu(baseId, resource.data.motoristaId) &&
+                         soMudou(['status', 'cienteEm']) &&
+                         resource.data.status == 'ENVIADO' &&
+                         request.resource.data.status == 'VISTO' &&
+                         request.resource.data.cienteEm == request.time;
+        allow delete: if admin(baseId);
+        allow create: if false;
       }
 
       // Devoluções: o motorista registra e exclui as dele; não há edição

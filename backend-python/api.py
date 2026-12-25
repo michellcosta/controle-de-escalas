@@ -19,6 +19,7 @@ import time
 import hashlib
 import difflib
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from zoneinfo import ZoneInfo
 import bcrypt
 from datetime import datetime, timezone
@@ -27,6 +28,7 @@ import openai
 from flask import Flask, request, jsonify
 from flask_cors import CORS
 from firebase_admin import auth, firestore
+from google.api_core.exceptions import AlreadyExists
 from google.cloud.firestore_v1.transforms import Increment
 from firestore_reader import FirestoreReader, normalizar_nome
 from fcm_sender import FCMSender
@@ -457,20 +459,12 @@ def _papel_por_caller(base_id: str, caller_id, uid: str):
     if not caller_id or not isinstance(caller_id, str):
         return None
     try:
-        for col in ('motoristas', 'usuarios'):
-            doc = (
-                reader.db.collection('bases')
-                .document(base_id)
-                .collection(col)
-                .document(caller_id)
-                .get()
-            )
-            if not doc.exists:
-                continue
-            data = doc.to_dict() or {}
-            if data.get('authUid') != uid:
-                return None
-            return (data.get('papel') or '').strip().lower()
+        # Só 'motoristas': papel e authUid ali são gravados apenas pelo backend.
+        # A coleção legada 'usuarios' aceita escrita do próprio aparelho.
+        data = _ref_motorista(base_id, caller_id).get().to_dict() or {}
+        if not data.get('ativo') or data.get('authUid') != uid:
+            return None
+        return (data.get('papel') or '').strip().lower()
     except Exception as e:
         print(f"papel_por_caller erro: {e}")
     return None
@@ -731,7 +725,14 @@ def _pin_confere(base_id: str, doc, pin: str) -> bool:
     if cred.exists:
         c = cred.to_dict() or {}
         if c.get('hash') and (c.get('legadoHash') or '') == legado:
-            return bcrypt.checkpw(pin.encode(), c['hash'].encode())
+            # 'sha256': credencial criada pela migração (migrar_pins.py) a partir
+            # do hash antigo, sem conhecer o PIN. No 1º acerto vira bcrypt puro.
+            migrada = c.get('formato') == 'sha256'
+            segredo = hashlib.sha256(pin.encode()).hexdigest() if migrada else pin
+            ok = bcrypt.checkpw(segredo.encode(), c['hash'].encode())
+            if ok and migrada:
+                _ref_credencial(base_id, doc.id).set(_dados_credencial(pin, legado))
+            return ok
     if not legado:
         return False
     # pinHash curto = PIN antigo gravado sem hash
@@ -1141,6 +1142,106 @@ def usuarios_atualizar():
 
 FUSO_BR = ZoneInfo('America/Sao_Paulo')
 STATUS_INICIAL_MSG = "Aguardando instruções"
+
+
+_PNR_MAX_POR_ENVIO = 50
+_regex_envio = re.compile(r'^[A-Za-z0-9-]{8,64}$')
+
+
+def _validar_caso_pnr(caso) -> Tuple[Optional[dict], Optional[str]]:
+    """Retorna (campos limpos, None) ou (None, motivo)."""
+    if not isinstance(caso, dict):
+        return None, "dados inválidos"
+    motorista_id = caso.get('motoristaId')
+    if not isinstance(motorista_id, str) or not motorista_id or '/' in motorista_id:
+        return None, "escolha o motorista"
+    valor = caso.get('valorCentavos')
+    if isinstance(valor, bool) or not isinstance(valor, int) or not 0 < valor <= 100_000_00:
+        return None, "valor inválido"
+    cliente = _texto(caso.get('clienteNome'), 120)
+    contato = _so_digitos(caso.get('clienteContato'))
+    endereco = _texto(caso.get('clienteEndereco'), 300)
+    if not cliente:
+        return None, "informe o nome do cliente"
+    if not 10 <= len(contato) <= 13:
+        return None, "contato do cliente inválido"
+    if not endereco:
+        return None, "informe o endereço"
+    return {"motoristaId": motorista_id, "valorCentavos": valor, "clienteNome": cliente,
+            "clienteContato": contato, "clienteEndereco": endereco}, None
+
+
+@app.route('/pnr/criar', methods=['POST'])
+def pnr_criar():
+    """
+    PNR (paguei e não recebi). Body:
+    { baseId, envioId, casos: [{ motoristaId, valorCentavos, clienteNome, clienteContato, clienteEndereco }] }
+    Só admin. Grava todos ou nenhum e avisa cada motorista uma vez.
+    envioId é gerado no aparelho: repetir o mesmo envio (internet caiu, servidor
+    acordando) não duplica casos nem avisos.
+    """
+    try:
+        initialize_services()
+        decoded, err = _token_decodificado()
+        if err:
+            return jsonify(err[0]), err[1]
+        data = request.get_json() or {}
+        base_id = data.get('baseId') or ''
+        if _papel_confirmado(decoded, base_id) not in ('admin', 'superadmin'):
+            return jsonify({"error": "Apenas admin pode enviar PNR"}), 403
+        envio_id = str(data.get('envioId') or '')
+        if not _regex_envio.match(envio_id):
+            return jsonify({"error": "envioId inválido"}), 400
+        brutos = data.get('casos')
+        if not isinstance(brutos, list) or not 1 <= len(brutos) <= _PNR_MAX_POR_ENVIO:
+            return jsonify({"error": f"Envie de 1 a {_PNR_MAX_POR_ENVIO} casos por vez"}), 400
+
+        casos, motoristas = [], {}
+        for i, bruto in enumerate(brutos, 1):
+            caso, motivo = _validar_caso_pnr(bruto)
+            if motivo:
+                return jsonify({"error": f"Caso {i}: {motivo}"}), 400
+            mid = caso['motoristaId']
+            if mid not in motoristas:
+                motoristas[mid] = _ref_motorista(base_id, mid).get().to_dict() or {}
+            m = motoristas[mid]
+            if not m.get('ativo') or (m.get('papel') or 'motorista') != 'motorista':
+                return jsonify({"error": f"Caso {i}: motorista não encontrado nesta base"}), 400
+            casos.append({**caso, "motoristaNome": m.get('nome') or ""})
+
+        pnrs = reader.db.collection('bases').document(base_id).collection('pnrs')
+        lote = reader.db.batch()
+        for i, caso in enumerate(casos):
+            # create falha se o doc já existe: é o que torna o reenvio inofensivo
+            lote.create(pnrs.document(f"{envio_id}_{i}"), {
+                **caso, "baseId": base_id, "status": "ENVIADO",
+                "criadoEm": firestore.SERVER_TIMESTAMP, "cienteEm": None,
+                "criadoPor": (decoded.get('m') or {}).get(base_id) or "",
+            })
+        try:
+            lote.commit()
+        except AlreadyExists:
+            return jsonify({"ok": True, "criados": len(casos), "repetido": True}), 200
+
+        # Texto sem dados do cliente: aparece na tela bloqueada
+        def avisar(mid):
+            token = motoristas[mid].get('fcmToken')
+            if not token:
+                return False
+            qtd = sum(1 for c in casos if c['motoristaId'] == mid)
+            return sender.send_to_token(
+                token=token,
+                title="Você recebeu um PNR" if qtd == 1 else f"Você recebeu {qtd} PNRs",
+                body="Abra o app para ver os dados e confirmar que está ciente.",
+                data={"tipo": "pnr"},
+            )[0]
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            avisados = dict(zip(motoristas, pool.map(avisar, motoristas)))
+        sem_aviso = [motoristas[mid].get('nome') or "Motorista" for mid, ok in avisados.items() if not ok]
+        return jsonify({"ok": True, "criados": len(casos), "semAviso": sem_aviso}), 200
+    except Exception as e:
+        return _erro_interno("pnr/criar", e)
 
 
 def _executar_reset_diario(hoje: str, meia_noite_ms: int) -> int:
@@ -1767,9 +1868,10 @@ def assistente_chat():
     """
     try:
         initialize_services()
-        uid, err = _verify_firebase_token()
+        decoded, err = _token_decodificado()
         if err:
             return jsonify(err[0]), err[1]
+        uid = decoded.get('uid')
 
         data = request.get_json()
         if not data:
@@ -1796,8 +1898,11 @@ def assistente_chat():
                 for h in history[-20:] if isinstance(h, dict)
             ]
 
-        if not base_id:
+        if not base_id or not isinstance(base_id, str):
             return jsonify({"error": "baseId é obrigatório"}), 400
+        # O contexto traz nomes, escala e devoluções: só a equipe DESTA base
+        if _papel_confirmado(decoded, base_id) not in PAPEIS_STAFF:
+            return jsonify({"error": "O assistente é só para a equipe desta base"}), 403
         if not text and not image_b64:
             return jsonify({"error": "text ou imageBase64 é obrigatório"}), 400
         # S3: limite de tamanho da pergunta (custo OpenAI por chamada)

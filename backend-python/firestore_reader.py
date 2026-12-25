@@ -212,24 +212,20 @@ class FirestoreReader:
     def get_usuario_papel(self, base_id: str, user_id: str) -> Optional[str]:
         """Retorna o papel do usuário (admin, auxiliar, superadmin, etc) na base ou None.
         Busca por ID do documento e, se não achar, por campo authUid (Firebase Auth UID)."""
-        for col in ['usuarios', 'motoristas']:
-            ref = self.db.collection('bases').document(base_id).collection(col).document(user_id)
-            doc = ref.get()
-            if doc.exists:
-                return (doc.to_dict() or {}).get('papel')
-            # Login anônimo: documento pode ter ID diferente do Auth UID; buscar por authUid
-            try:
-                q = (
-                    self.db.collection('bases')
-                    .document(base_id)
-                    .collection(col)
-                    .where('authUid', '==', user_id)
-                    .limit(1)
-                )
-                for d in q.stream():
-                    return (d.to_dict() or {}).get('papel')
-            except Exception:
-                pass
+        # Só 'motoristas': a coleção legada 'usuarios' aceita escrita do próprio
+        # aparelho, então o papel gravado nela não prova nada.
+        col = self.db.collection('bases').document(base_id).collection('motoristas')
+        try:
+            docs = [col.document(user_id).get()]
+            if not docs[0].exists:
+                # Login anônimo: o ID do documento é diferente do Auth UID
+                docs = list(col.where('authUid', '==', user_id).limit(5).stream())
+            for d in docs:
+                dados = d.to_dict() or {}
+                if dados.get('ativo') and dados.get('papel'):
+                    return dados['papel']
+        except Exception as e:
+            print(f"get_usuario_papel: {e}")
         return None
 
     def get_usuario_papel_in_any_base(self, user_id: str) -> Optional[str]:
