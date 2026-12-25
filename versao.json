@@ -1,14 +1,12 @@
 {
-  "versaoCodigo": 21,
-  "versaoNome": "1.9.1-beta",
-  "apkUrl": "https://github.com/michellcosta/controle-de-escalas/releases/download/v1.9.1-beta/controle-de-escalas-1.9.1-beta.apk",
-  "sha256": "3eaf48bc11bec40be5187d119289b6f5349f2df2916e9f40af99d7a00b504c7b",
+  "versaoCodigo": 22,
+  "versaoNome": "1.10.0-beta",
+  "apkUrl": "https://github.com/michellcosta/controle-de-escalas/releases/download/v1.10.0-beta/controle-de-escalas-1.10.0-beta.apk",
+  "sha256": "4659a36376cc15982ec950893bc330c3f286b248cfa5a7a4fdf3eb517a4c23a4",
   "novidades": [
-    "Visual novo no estilo Mercado Livre em todas as telas",
-    "Operação mais clara: resumo do turno, status de cada motorista e janelas novas",
-    "Assistente com sugestões prontas e conversa em balões",
-    "Login mais seguro: o PIN é conferido no servidor",
-    "Contas já salvas pedem o PIN uma vez para continuar",
-    "Cada usuário só acessa os dados da própria transportadora"
+    "PNR (paguei e não recebi): o admin envia os casos e o motorista confirma que está ciente",
+    "Motorista vê o total de PNRs e fala com o cliente por WhatsApp, ligação ou mapa",
+    "Admin acompanha os PNRs por modalidade ou por nome",
+    "Acesso mais seguro aos dados da transportadora"
   ]
 }
