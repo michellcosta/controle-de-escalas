@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="icon" type="image/png" href="img/favicon.png">
+<title>Política de Privacidade | Controle de Escalas</title>
+<meta name="description" content="Quais dados o Controle de Escalas usa, para quê, com quem compartilha e como pedir a exclusão.">
+<meta name="theme-color" content="#FFE600">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-padding-top:84px;-webkit-text-size-adjust:100%}
+body{font-family:Figtree,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:17px;line-height:1.6;color:#1A1A1A;background:#fff}
+a{color:#1F66D1;text-underline-offset:3px}
+:focus-visible{outline:3px solid #3483FA;outline-offset:3px;border-radius:4px}
+.barra{position:sticky;top:0;background:#FFE600;z-index:2}
+.barra div,.topo div,main,footer div{max-width:760px;margin:0 auto;padding-left:24px;padding-right:24px}
+.barra div{display:flex;align-items:center;justify-content:space-between;gap:16px;height:64px;font-weight:700}
+.barra a{color:#1A1A1A;text-decoration:none;padding:10px 0}
+.barra a:last-child{text-decoration:underline;font-weight:600}
+.topo{background:#FFE600;padding:40px 0 48px}
+h1{font-size:clamp(2.1rem,6vw,3.1rem);font-weight:800;letter-spacing:-.03em;line-height:1.08}
+.topo p{margin-top:12px;max-width:56ch}
+main{padding-top:40px;padding-bottom:80px}
+h2{font-size:1.5rem;font-weight:800;letter-spacing:-.015em;line-height:1.25;margin:52px 0 12px}
+h3{font-size:1.08rem;margin:24px 0 4px}
+p+p{margin-top:12px}
+ul{padding-left:22px;margin:10px 0}li{padding:4px 0}
+.resumo{background:#F2F2F7;border-radius:14px;padding:22px 24px}
+.resumo h2{margin:0 0 6px;font-size:1.2rem}
+dl{margin-top:8px}dt{font-weight:700;padding-top:14px;border-top:1px solid #E6E6E6;margin-top:14px}
+dl dt:first-child{border:0;margin-top:0}
+dd{color:#454545}
+footer{background:#1A1A1A;color:#C9C9CE;padding:28px 0;font-size:.95rem}footer a{color:#fff}
+</style>
+</head>
+<body>
+<header class="barra"><div><a href="./">Controle de Escalas</a><a href="./">Voltar ao site</a></div></header>
+<div class="topo"><div>
+<h1>Política de Privacidade</h1>
+<p>Atualizada em 26 de dezembro de 2026. Vale para o aplicativo Controle de Escalas e para este site.</p>
+</div></div>
+<main>
+<div class="resumo">
+<h2>Em resumo</h2>
+<ul>
+<li>Usamos os dados para organizar a escala, chamar motoristas e tratar devoluções e PNRs.</li>
+<li>A localização serve para registrar a chegada ao galpão e calcular quanto falta para chegar.</li>
+<li>Não vendemos dados nem mostramos anúncios.</li>
+<li>Você pode pedir acesso, correção ou exclusão a qualquer momento.</li>
+</ul>
+</div>
+
+<h2>1. Quem cuida dos seus dados</h2>
+<p>A <strong>transportadora</strong> que usa o app decide quem é cadastrado, monta as escalas e registra os PNRs. Pela Lei Geral de Proteção de Dados (LGPD), ela é a controladora desses dados.</p>
+<p><strong>Michell Oliveira</strong> desenvolve e mantém o app e trata esses dados em nome da transportadora, como operador. Para o cadastro das transportadoras, o suporte e este site, atua como controlador.</p>
+
+<h2>2. Dados que usamos</h2>
+<h3>De quem usa o app</h3>
+<ul>
+<li><strong>Cadastro:</strong> nome, telefone, função, modalidade e transportadora.</li>
+<li><strong>PIN:</strong> guardamos só um código protegido, que não permite ler o PIN original.</li>
+<li><strong>Trabalho:</strong> disponibilidade, turno, onda, vaga, rota, status do carregamento e turnos trabalhados na quinzena.</li>
+<li><strong>Devoluções:</strong> códigos dos pacotes, data, hora e quem registrou.</li>
+<li><strong>Aparelho:</strong> identificador para enviar notificações e versão do app. Serviços do Google incluídos no app também podem coletar dados técnicos, como modelo do aparelho e versão do Android.</li>
+<li><strong>Mensagens:</strong> sugestões e avisos que a equipe envia pelo app.</li>
+</ul>
+<h3>De clientes, nos casos de PNR</h3>
+<p>PNR significa “paguei e não recebi”. O admin informa nome, contato e endereço do cliente, valor e, se quiser, o código do pacote. Só os admins da transportadora e o motorista responsável veem o caso. A imagem que o admin usa para consultar os dados não é enviada nem guardada pelo app.</p>
+<h3>Que ficam no celular</h3>
+<p>A foto da CNH e as fotos das devoluções são salvas no próprio aparelho e não vão para os nossos servidores. Elas também ficam fora do backup do Android na conta Google. Por isso, são perdidas se o app for desinstalado. As fotos só chegam a outra pessoa se o próprio usuário compartilhar.</p>
+
+<h2 id="localizacao">3. Localização do motorista</h2>
+<p>O app usa a localização precisa em duas situações:</p>
+<dl>
+<dt>Chegada ao galpão</dt>
+<dd>Quando o motorista está escalado, o app verifica se ele entrou na área do galpão ou do estacionamento, mesmo em segundo plano. Uma notificação fixa mostra que isso está ativo. A verificação para quando o carregamento é concluído ou quando ele sai da escala. O trajeto não é gravado, só a mudança de status.</dd>
+<dt>Consulta de distância pela equipe</dt>
+<dd>A equipe da transportadora pode perguntar ao assistente quanto falta para um motorista chegar. Isso só funciona no dia em que ele está escalado e antes de concluir o carregamento. O motorista recebe uma notificação, e o celular envia a posição daquele momento. A equipe vê a distância e o tempo estimado até o galpão, não o ponto no mapa. Guardamos só o último resultado.</dd>
+</dl>
+<p>O motorista pode retirar a permissão nas configurações do Android. O restante do app continua funcionando, mas a chegada deixa de ser registrada sozinha.</p>
+
+<h2>4. Assistente com inteligência artificial</h2>
+<p>O assistente está disponível só para a equipe da transportadora. Para responder, enviamos ao provedor de inteligência artificial a pergunta, a imagem anexada, se houver, e dados da operação, como nomes, escala, disponibilidade, quinzena e devoluções. Os dados dos clientes nos PNRs não são enviados automaticamente.</p>
+<p>Na pergunta por voz, o reconhecimento de fala do próprio Android transforma o áudio em texto. O app recebe só o texto.</p>
+
+<h2>5. Para que usamos e com qual base legal</h2>
+<dl>
+<dt>Fazer o app funcionar</dt><dd>Login, escala, chamadas, disponibilidade e quinzena. Base: execução de contrato e legítimo interesse da transportadora em organizar a operação.</dd>
+<dt>Tratar devoluções e PNRs</dt><dd>Localizar a entrega, falar com o cliente e registrar a decisão. Base: legítimo interesse e exercício regular de direitos.</dd>
+<dt>Registrar chegada e calcular distância</dt><dd>Base: legítimo interesse na operação. O acesso depende também da permissão dada no Android.</dd>
+<dt>Proteger as contas</dt><dd>Limitar tentativas de login e controlar quem acessa cada transportadora. Base: legítimo interesse na segurança.</dd>
+</dl>
+
+<h2>6. Com quem compartilhamos</h2>
+<p>Dentro da transportadora, a equipe vê o que precisa para a operação. Colegas da mesma transportadora podem ver nome, telefone, escala, status e disponibilidade. Uma transportadora não acessa os dados de outra.</p>
+<p>Também usamos estes serviços:</p>
+<ul>
+<li><strong>Google Firebase:</strong> login, banco de dados e notificações.</li>
+<li><strong>Render:</strong> hospedagem do nosso servidor.</li>
+<li><strong>OpenAI:</strong> respostas do assistente.</li>
+<li><strong>OpenRouteService e OSRM:</strong> cálculo de rota. Recebem as coordenadas, sem nome nem telefone.</li>
+<li><strong>OpenStreetMap:</strong> mapa usado pelo admin para marcar o galpão.</li>
+<li><strong>GitHub e Google Fonts:</strong> hospedagem deste site, download do app e fontes. Recebem dados comuns de acesso, como o endereço IP.</li>
+</ul>
+<p>Alguns desses serviços ficam fora do Brasil, então os dados podem ser tratados em outros países. Também podemos fornecer dados quando a lei ou uma ordem judicial exigir.</p>
+
+<h2>7. Por quanto tempo guardamos</h2>
+<ul>
+<li><strong>Escalas:</strong> as de dias anteriores são apagadas pela limpeza diária.</li>
+<li><strong>Última consulta de distância:</strong> é substituída a cada nova consulta.</li>
+<li><strong>PNRs e devoluções:</strong> ficam até serem apagados no app ou até um pedido de exclusão.</li>
+<li><strong>Cadastro, disponibilidade e quinzena:</strong> ficam enquanto a transportadora usa o app ou até um pedido de exclusão.</li>
+</ul>
+<p>Podemos manter por mais tempo o que a lei exigir. Quando uma transportadora é excluída do app, apagamos os cadastros, PINs, escalas, disponibilidades, quinzenas, devoluções e PNRs dela. Desativar um usuário retira o acesso, mas não apaga os dados. Para apagar, faça o pedido pelos contatos abaixo.</p>
+
+<h2>8. Segurança</h2>
+<p>Os dados trafegam com criptografia e o acesso é limitado por transportadora e por função. O PIN é conferido no servidor, e tentativas seguidas de login são bloqueadas. Nenhum sistema é totalmente livre de risco. Se houver um incidente que possa causar dano relevante, avisaremos a transportadora e as pessoas afetadas, como a lei determina.</p>
+
+<h2>9. Seus direitos</h2>
+<p>Você pode pedir para:</p>
+<ul>
+<li>confirmar se usamos seus dados e receber uma cópia;</li>
+<li>corrigir dados errados ou desatualizados;</li>
+<li>apagar, bloquear ou tornar anônimos dados desnecessários ou usados de forma irregular;</li>
+<li>transferir seus dados para outro serviço;</li>
+<li>saber com quem compartilhamos;</li>
+<li>se opor a um uso ou retirar uma permissão.</li>
+</ul>
+<p>Motoristas e clientes também podem falar direto com a transportadora. Respondemos em até 15 dias. Se não ficar satisfeito, você pode procurar a Autoridade Nacional de Proteção de Dados (ANPD).</p>
+
+<h2>10. Menores de idade</h2>
+<p>O app é uma ferramenta de trabalho para maiores de 18 anos.</p>
+
+<h2>11. Mudanças nesta política</h2>
+<p>Quando algo mudar, atualizamos esta página e a data no topo. Mudanças importantes também serão avisadas no app.</p>
+
+<h2 id="contato">12. Contato</h2>
+<p>Michell Oliveira<br>E-mail: <a href="mailto:michell.costa@live.com">michell.costa@live.com</a><br>WhatsApp: <a href="https://wa.me/5521972739827">(21) 97273-9827</a></p>
+</main>
+<footer><div>Controle de Escalas. <a href="./">Voltar ao site</a></div></footer>
+</body></html>

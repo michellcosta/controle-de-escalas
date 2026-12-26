@@ -5,7 +5,7 @@ Este é o esqueleto inicial do aplicativo **Controle de Escalas**, pensado para 
 
 ## 📋 Documentos
 
-- [Política de Privacidade](https://michellcosta.github.io/politica-privacidade-app/)
+- [Política de Privacidade](https://michellcosta.github.io/controle-de-escalas/privacidade.html)
 
 Ele já vem organizado com:
 - Tela do MOTORISTA (escala dele + status ao vivo)
