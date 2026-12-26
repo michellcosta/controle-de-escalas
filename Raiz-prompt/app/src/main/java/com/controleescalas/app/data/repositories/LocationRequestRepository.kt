@@ -18,7 +18,7 @@ class LocationRequestRepository {
 
     /**
      * Solicita localização do motorista (admin/assistente).
-     * Chama o backend Python que envia push silenciosa para o app do motorista.
+     * O backend recusa fora da operação e avisa o motorista antes de pedir a posição.
      */
     suspend fun requestDriverLocation(baseId: String, motoristaId: String): Result<Unit> {
         val user = FirebaseManager.auth.currentUser ?: return Result.failure(SecurityException("Usuário não autenticado"))

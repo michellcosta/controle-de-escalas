@@ -456,6 +456,8 @@ class AssistenteViewModel(application: Application) : AndroidViewModel(applicati
                             val friendly = when {
                                 msg.contains("500") || msg.contains("404") || msg.contains("UNREGISTERED") || msg.contains("NOT_FOUND") ->
                                     "Não foi possível obter o tempo de chegada do $motoristaNome. O app pode estar fechado no celular dele ou o dispositivo sem internet. Peça para ele abrir o app e tentar novamente."
+                                // Recusa do servidor, já em texto para o usuário (ex.: fora da escala de hoje)
+                                msg.isNotBlank() && !msg.startsWith("Erro") -> msg
                                 else ->
                                     "Não foi possível consultar a localização de $motoristaNome. Tente novamente em instantes."
                             }

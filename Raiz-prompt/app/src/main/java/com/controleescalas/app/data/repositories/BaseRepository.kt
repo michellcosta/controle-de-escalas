@@ -1,6 +1,7 @@
 package com.controleescalas.app.data.repositories
 
 import com.controleescalas.app.data.FirebaseManager
+import com.controleescalas.app.data.ServidorAuth
 import com.controleescalas.app.data.models.Base
 import kotlinx.coroutines.tasks.await
 
@@ -189,105 +190,13 @@ class BaseRepository {
     }
     
     /**
-     * Deletar base (Super Admin)
-     * ATENÇÃO: Isso deleta a base e todas as subcoleções (motoristas, escalas, status, etc.)
+     * Deletar base (Super Admin). O servidor apaga a base e todos os dados dela,
+     * inclusive PINs, que nenhum aparelho acessa.
      */
     suspend fun deleteBase(baseId: String): Boolean {
-        invalidateBasesCache() // ✅ Invalidar cache ao modificar
-        return try {
-            // ✅ PROTEÇÃO: Não permitir deletar a base do superadmin
-            if (baseId == "super_admin_base") {
-                println("🚫 BaseRepository: Não é possível deletar a base do superadmin!")
-                return false
-            }
-            
-            println("🗑️ BaseRepository: Iniciando exclusão completa da base $baseId")
-            
-            val baseRef = firestore.collection("bases").document(baseId)
-            
-            // 1. Deletar todos os motoristas
-            println("🗑️ BaseRepository: Deletando motoristas...")
-            val motoristasSnapshot = baseRef.collection("motoristas").get().await()
-            var motoristasDeletados = 0
-            for (doc in motoristasSnapshot.documents) {
-                doc.reference.delete().await()
-                motoristasDeletados++
-            }
-            println("✅ BaseRepository: $motoristasDeletados motoristas deletados")
-            
-            // 2. Deletar todos os status de motoristas
-            println("🗑️ BaseRepository: Deletando status de motoristas...")
-            val statusSnapshot = baseRef.collection("status_motoristas").get().await()
-            var statusDeletados = 0
-            for (doc in statusSnapshot.documents) {
-                doc.reference.delete().await()
-                statusDeletados++
-            }
-            println("✅ BaseRepository: $statusDeletados status deletados")
-            
-            // 3. Deletar todas as escalas
-            println("🗑️ BaseRepository: Deletando escalas...")
-            val escalasSnapshot = baseRef.collection("escalas").get().await()
-            var escalasDeletadas = 0
-            for (doc in escalasSnapshot.documents) {
-                doc.reference.delete().await()
-                escalasDeletadas++
-            }
-            println("✅ BaseRepository: $escalasDeletadas escalas deletadas")
-            
-            // 4. Deletar configuração (se existir)
-            println("🗑️ BaseRepository: Deletando configuração...")
-            val configSnapshot = baseRef.collection("configuracao").get().await()
-            var configsDeletadas = 0
-            for (doc in configSnapshot.documents) {
-                doc.reference.delete().await()
-                configsDeletadas++
-            }
-            println("✅ BaseRepository: $configsDeletadas configurações deletadas")
-            
-            // 5. Deletar disponibilidades relacionadas à base
-            println("🗑️ BaseRepository: Deletando disponibilidades...")
-            val disponibilidadesSnapshot = firestore.collection("disponibilidades")
-                .whereEqualTo("baseId", baseId)
-                .get()
-                .await()
-            var disponibilidadesDeletadas = 0
-            for (doc in disponibilidadesSnapshot.documents) {
-                doc.reference.delete().await()
-                disponibilidadesDeletadas++
-            }
-            println("✅ BaseRepository: $disponibilidadesDeletadas disponibilidades deletadas")
-            
-            // 6. Deletar quinzenas relacionadas à base
-            println("🗑️ BaseRepository: Deletando quinzenas...")
-            val quinzenasSnapshot = firestore.collection("quinzenas")
-                .whereEqualTo("baseId", baseId)
-                .get()
-                .await()
-            var quinzenasDeletadas = 0
-            for (doc in quinzenasSnapshot.documents) {
-                doc.reference.delete().await()
-                quinzenasDeletadas++
-            }
-            println("✅ BaseRepository: $quinzenasDeletadas quinzenas deletadas")
-            
-            // 7. Finalmente, deletar o documento principal da base
-            println("🗑️ BaseRepository: Deletando documento principal da base...")
-            baseRef.delete().await()
-            
-            println("✅ BaseRepository: Base $baseId deletada completamente!")
-            println("   - Motoristas: $motoristasDeletados")
-            println("   - Status: $statusDeletados")
-            println("   - Escalas: $escalasDeletadas")
-            println("   - Configurações: $configsDeletadas")
-            println("   - Disponibilidades: $disponibilidadesDeletadas")
-            println("   - Quinzenas: $quinzenasDeletadas")
-            
-            true
-        } catch (e: Exception) {
-            println("❌ BaseRepository: Erro ao deletar base: ${e.message}")
-            e.printStackTrace()
-            false
-        }
+        val resposta = ServidorAuth.excluirBase(baseId)
+        if (!resposta.ok) println("❌ BaseRepository: Erro ao deletar base: ${resposta.erro}")
+        invalidateBasesCache()
+        return resposta.ok
     }
 }

@@ -133,6 +133,9 @@ object ServidorAuth {
             .put("corTema", corTema)
     )
 
+    /** Só superadmin: apaga a transportadora e todos os dados dela. Pode ser repetido. */
+    suspend fun excluirBase(baseId: String) = chamar("/bases/excluir", JSONObject().put("baseId", baseId))
+
     suspend fun criarUsuario(
         baseId: String,
         nome: String,

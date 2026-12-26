@@ -107,8 +107,8 @@ class ControleEscalasMessagingService : FirebaseMessagingService() {
     }
 
     /**
-     * Push silenciosa: admin pediu localização. Obter GPS e enviar ao backend.
-     * Motorista não vê nada.
+     * A equipe pediu a localização: obter GPS e enviar ao backend.
+     * O servidor só pede com o motorista em operação e avisa antes (localizacao_consultada).
      */
     private fun handleRequestLocation(baseId: String, motoristaId: String) {
         CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
