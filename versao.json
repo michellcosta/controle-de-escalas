@@ -1,12 +1,12 @@
 {
-  "versaoCodigo": 23,
-  "versaoNome": "1.11.0-beta",
-  "apkUrl": "https://github.com/michellcosta/controle-de-escalas/releases/download/v1.11.0-beta/controle-de-escalas-1.11.0-beta.apk",
-  "sha256": "8cd5971a2d4a458e8f887f02924be23d75c8b71b001bedf279079fe468bcc176",
+  "versaoCodigo": 24,
+  "versaoNome": "1.11.1-beta",
+  "apkUrl": "https://github.com/michellcosta/controle-de-escalas/releases/download/v1.11.1-beta/controle-de-escalas-1.11.1-beta.apk",
+  "sha256": "6bb95d89d8087e3e520906c8dc63018110a16c3ee57389c420338b1dbbabc120",
   "novidades": [
-    "Admin pode anular um PNR ou mandar para desconto; o anulado sai do total",
-    "PNR com código do pacote: o app avisa se já existe devolução registrada",
-    "Motorista vê quanto dos PNRs vai para desconto",
-    "Filtros novos no PNR: Ativos, Desconto e Anulados"
+    "Motorista recebe um aviso quando a equipe consulta a distância dele até o galpão",
+    "A consulta só funciona com o motorista escalado e antes de concluir o carregamento",
+    "Foto da CNH e fotos de devolução ficam fora do backup do Google",
+    "Política de privacidade nova no site"
   ]
 }
