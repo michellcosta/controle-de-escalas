@@ -9,6 +9,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -38,7 +39,10 @@ import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.controleescalas.app.data.models.AdminMotoristaCardData
+import com.controleescalas.app.data.models.DecisaoPnr
+import com.controleescalas.app.data.models.DevolucaoDoPacote
 import com.controleescalas.app.data.models.Pnr
+import com.controleescalas.app.data.models.TAMANHO_CODIGO_PACOTE
 import com.controleescalas.app.data.models.RascunhoPnr
 import com.controleescalas.app.data.models.emReais
 import com.controleescalas.app.data.repositories.PnrRepository
@@ -46,6 +50,15 @@ import com.controleescalas.app.ui.components.*
 import com.controleescalas.app.ui.theme.*
 import com.controleescalas.app.ui.viewmodels.PnrViewModel
 import com.controleescalas.app.ui.viewmodels.ORDEM_ALFABETICA
+
+/** Anulados só aparecem no filtro deles: assim o total é sempre o que está em jogo */
+private enum class FiltroPnr(val rotulo: String, val aceita: (Pnr) -> Boolean) {
+    ATIVOS("Ativos", { !it.anulado }),
+    ENVIADOS("Enviados", { it.faltaCiente }),
+    VISTOS("Vistos", { it.visto && !it.anulado }),
+    DESCONTO("Desconto", { it.decisao == DecisaoPnr.DESCONTO }),
+    ANULADOS("Anulados", { it.anulado })
+}
 
 private enum class OrdemPnr(val rotulo: String) { MODALIDADE("Por modalidade"), NOME("Nome A–Z") }
 
@@ -71,7 +84,7 @@ fun PnrAdminScreen(
     val pnrs by viewModel.pnrs.collectAsState()
     val motoristas by viewModel.motoristas.collectAsState()
     var busca by rememberSaveable { mutableStateOf("") }
-    var filtroVisto by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var filtro by rememberSaveable { mutableStateOf(FiltroPnr.ATIVOS) }
     var ordem by rememberSaveable { mutableStateOf(OrdemPnr.MODALIDADE) }
 
     TelaPnr("PNR", "Paguei e não recebi", viewModel, onVoltar, rodape = {
@@ -84,8 +97,8 @@ fun PnrAdminScreen(
             Carregando()
         } else {
             val visiveis = todos.filter { p ->
-                (filtroVisto == null || p.visto == filtroVisto) &&
-                    (busca.isBlank() || listOf(p.motoristaNome, p.clienteNome).any { it.contains(busca.trim(), ignoreCase = true) })
+                filtro.aceita(p) &&
+                    (busca.isBlank() || listOf(p.motoristaNome, p.clienteNome, p.codigoPacote).any { it.contains(busca.trim(), ignoreCase = true) })
             }
             val grupos = remember(visiveis, motoristas, ordem) { agrupar(visiveis, motoristas, ordem) }
             LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = bordasPnr()) {
@@ -107,14 +120,15 @@ fun PnrAdminScreen(
                             CampoAcesso(
                                 value = busca,
                                 onValueChange = { busca = it },
-                                label = "Motorista ou cliente",
+                                label = "Motorista, cliente ou pacote",
                                 icone = Icons.Default.Search,
                                 imeAction = ImeAction.Search
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                PilulaPnr("Todos", filtroVisto == null) { filtroVisto = null }
-                                PilulaPnr("Enviados", filtroVisto == false) { filtroVisto = false }
-                                PilulaPnr("Vistos", filtroVisto == true) { filtroVisto = true }
+                            Row(
+                                Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FiltroPnr.entries.forEach { f -> PilulaPnr(f.rotulo, filtro == f) { filtro = f } }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OrdemPnr.entries.forEach { o -> PilulaPnr(o.rotulo, ordem == o) { ordem = o } }
@@ -188,7 +202,8 @@ private fun PilulaPnr(rotulo: String, marcada: Boolean, onClick: () -> Unit) {
 
 @Composable
 private fun LinhaMotoristaPnr(m: MotoristaComPnr, onClick: () -> Unit) {
-    val semCiencia = m.pnrs.count { !it.visto }
+    val semCiencia = m.pnrs.count { it.faltaCiente }
+    val anulados = m.pnrs.all { it.anulado }
     Column(Modifier.fillMaxWidth().background(Color.White).clickable(onClick = onClick)) {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -202,9 +217,9 @@ private fun LinhaMotoristaPnr(m: MotoristaComPnr, onClick: () -> Unit) {
                 )
             }
             Text(
-                if (semCiencia == 0) "Visto" else "$semCiencia sem ver",
+                if (anulados) "Anulado" else if (semCiencia == 0) "Visto" else "$semCiencia sem ver",
                 style = MaterialTheme.typography.labelLarge,
-                color = if (semCiencia == 0) StatusSuccess else StatusError
+                color = if (anulados) TextGrayLightMode else if (semCiencia == 0) StatusSuccess else StatusError
             )
             Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MeliBlue)
         }
@@ -216,11 +231,13 @@ private fun LinhaMotoristaPnr(m: MotoristaComPnr, onClick: () -> Unit) {
 @Composable
 fun PnrDoMotoristaScreen(baseId: String, motoristaId: String, viewModel: PnrViewModel, onVoltar: () -> Unit) {
     val pnrs by viewModel.pnrs.collectAsState()
-    val casos = pnrs.orEmpty().filter { it.motoristaId == motoristaId }.sortedBy { it.visto }
+    val casos = pnrs.orEmpty().filter { it.motoristaId == motoristaId }
+        .sortedWith(compareBy({ it.anulado }, { it.decisao != null }, { it.visto }))
+    val ativos = casos.filterNot { it.anulado }
     val nome = remember { casos.firstOrNull()?.motoristaNome.orEmpty() }
     var excluindo by remember { mutableStateOf<Pnr?>(null) }
 
-    TelaPnr(nome.ifBlank { "PNR" }, "${qtdPnrs(casos.size)} · ${emReais(casos.sumOf { it.valorCentavos })}", viewModel, onVoltar) {
+    TelaPnr(nome.ifBlank { "PNR" }, "${qtdPnrs(ativos.size)} · ${emReais(ativos.sumOf { it.valorCentavos })}", viewModel, onVoltar) {
         when {
             pnrs == null -> Carregando()
             casos.isEmpty() -> AvisoVazio("Nenhum PNR", "Este motorista não tem mais casos.")
@@ -231,6 +248,17 @@ fun PnrDoMotoristaScreen(baseId: String, motoristaId: String, viewModel: PnrView
             ) {
                 items(casos, key = { it.id }) { pnr ->
                     CartaoPnr(pnr) {
+                        if (pnr.decisao == null) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                BotaoSecundario("Anular", { viewModel.decidir(baseId, pnr.id, DecisaoPnr.ANULADO) }, Modifier.weight(1f))
+                                BotaoSecundario("Descontar", { viewModel.decidir(baseId, pnr.id, DecisaoPnr.DESCONTO) }, Modifier.weight(1f))
+                            }
+                        } else {
+                            BotaoSecundario(
+                                if (pnr.anulado) "Desfazer anulação" else "Tirar do desconto",
+                                { viewModel.decidir(baseId, pnr.id, null) }, Modifier.fillMaxWidth()
+                            )
+                        }
                         TextButton(onClick = { excluindo = pnr }, modifier = Modifier.fillMaxWidth()) {
                             Text("Excluir", color = StatusError)
                         }
@@ -277,6 +305,7 @@ fun PnrNovoScreen(baseId: String, viewModel: PnrViewModel, onVoltar: () -> Unit)
     }
     editando?.let { caso ->
         FormularioCaso(
+            baseId = baseId,
             caso = caso,
             motoristas = motoristas,
             viewModel = viewModel,
@@ -421,6 +450,7 @@ private fun RodapePnr(conteudo: @Composable () -> Unit) {
 /** Tela inteira, não janela: o "voltar" do Android fecha o teclado antes de sair */
 @Composable
 private fun FormularioCaso(
+    baseId: String,
     caso: RascunhoPnr,
     motoristas: List<AdminMotoristaCardData>,
     viewModel: PnrViewModel,
@@ -453,6 +483,14 @@ private fun FormularioCaso(
             }
             if (temImagem) BotaoSecundario("Ver imagem", onVerImagem, Modifier.fillMaxWidth(), Icons.Default.Image)
             CampoAcesso(
+                value = caso.codigoPacote,
+                onValueChange = { t -> viewModel.editar(caso.copy(codigoPacote = t.filter { it.isDigit() }.take(TAMANHO_CODIGO_PACOTE))) },
+                label = "Código do pacote (11 números)",
+                icone = Icons.Default.Inventory2,
+                teclado = KeyboardType.Number
+            )
+            ConferenciaDevolucao(baseId, caso.codigoPacote, viewModel)
+            CampoAcesso(
                 value = if (caso.valorCentavos == 0L) "" else caso.valorCentavos.toString(),
                 onValueChange = { t -> viewModel.editar(caso.copy(valorCentavos = t.filter { it.isDigit() }.take(8).toLongOrNull() ?: 0)) },
                 label = "Valor do pacote",
@@ -467,6 +505,24 @@ private fun FormularioCaso(
                 icone = Icons.Default.LocationOn, imeAction = ImeAction.Done
             )
         }
+    }
+}
+
+/** Mostra antes do envio se algum motorista já registrou a devolução do pacote */
+@Composable
+private fun ConferenciaDevolucao(baseId: String, codigo: String, viewModel: PnrViewModel) {
+    if (codigo.length != TAMANHO_CODIGO_PACOTE) return
+    var resultado by remember(codigo) { mutableStateOf<Result<DevolucaoDoPacote?>?>(null) }
+    LaunchedEffect(codigo) { resultado = viewModel.buscarDevolucao(baseId, codigo) }
+    val r = resultado ?: return
+    val devolucao = r.getOrNull()
+    if (devolucao != null) {
+        AvisoDevolucao(devolucao)
+    } else {
+        Text(
+            if (r.isSuccess) "Nenhuma devolução registrada com este código." else "Não deu para conferir as devoluções agora.",
+            style = MaterialTheme.typography.bodySmall, color = TextGrayLightMode
+        )
     }
 }
 

@@ -1,6 +1,8 @@
 package com.controleescalas.app.data.repositories
 
 import com.controleescalas.app.data.FirebaseManager
+import com.controleescalas.app.data.models.DecisaoPnr
+import com.controleescalas.app.data.models.DevolucaoDoPacote
 import com.controleescalas.app.data.models.Pnr
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
@@ -38,6 +40,25 @@ class PnrRepository {
             .update("status", "VISTO", "cienteEm", FieldValue.serverTimestamp()).await()
     }
 
+    suspend fun decidir(baseId: String, pnrId: String, decisao: DecisaoPnr?) {
+        pnrs(baseId).document(pnrId)
+            .update("decisao", decisao?.name, "decididoEm", FieldValue.serverTimestamp()).await()
+    }
+
+    /** Prévia para o admin; quem grava a devolução no PNR é o backend. */
+    suspend fun buscarDevolucao(baseId: String, codigoPacote: String): DevolucaoDoPacote? =
+        FirebaseManager.firestore.collection("bases").document(baseId).collection("devolucoes")
+            .whereArrayContains("idsPacotes", codigoPacote).get().await()
+            .documents.maxByOrNull { it.getLong("timestamp") ?: 0 }
+            ?.data?.paraDevolucao()
+
+    private fun Map<*, *>.paraDevolucao() = DevolucaoDoPacote(
+        motoristaId = this["motoristaId"] as? String ?: "",
+        motoristaNome = this["motoristaNome"] as? String ?: "",
+        data = this["data"] as? String ?: "",
+        hora = this["hora"] as? String ?: ""
+    )
+
     suspend fun excluir(baseId: String, pnrId: String) {
         pnrs(baseId).document(pnrId).delete().await()
     }
@@ -54,7 +75,10 @@ class PnrRepository {
             clienteEndereco = getString("clienteEndereco").orEmpty(),
             visto = getString("status") == "VISTO",
             criadoEm = getTimestamp("criadoEm", estimar)?.toDate()?.time,
-            cienteEm = getTimestamp("cienteEm", estimar)?.toDate()?.time
+            cienteEm = getTimestamp("cienteEm", estimar)?.toDate()?.time,
+            codigoPacote = getString("codigoPacote").orEmpty(),
+            decisao = DecisaoPnr.entries.find { it.name == getString("decisao") },
+            devolucao = (get("devolucao") as? Map<*, *>)?.paraDevolucao()
         )
     }
 

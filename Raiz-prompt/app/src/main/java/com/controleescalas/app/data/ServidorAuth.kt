@@ -164,6 +164,7 @@ object ServidorAuth {
                     .put("clienteNome", it.clienteNome)
                     .put("clienteContato", it.clienteContato)
                     .put("clienteEndereco", it.clienteEndereco)
+                    .put("codigoPacote", it.codigoPacote)
             }))
     )
 

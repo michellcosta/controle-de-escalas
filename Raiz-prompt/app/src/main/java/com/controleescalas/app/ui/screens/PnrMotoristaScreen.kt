@@ -25,6 +25,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.controleescalas.app.data.models.DecisaoPnr
+import com.controleescalas.app.data.models.DevolucaoDoPacote
 import com.controleescalas.app.data.models.Pnr
 import com.controleescalas.app.data.models.emReais
 import com.controleescalas.app.ui.components.*
@@ -41,7 +43,7 @@ internal fun quando(ms: Long?): String =
 
 /** "Falta confirmar 2 PNRs" ou "Você está ciente de todos" */
 private fun resumoCiencia(pnrs: List<Pnr>): String {
-    val pendentes = pnrs.count { !it.visto }
+    val pendentes = pnrs.count { it.faltaCiente }
     return if (pendentes == 0) "Você está ciente de todos" else "Falta confirmar ${qtdPnrs(pendentes)}"
 }
 
@@ -71,8 +73,8 @@ fun PnrMotoristaScreen(
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 item { TotalPnrCard(lista) }
-                // Os que faltam confirmar primeiro
-                items(lista.sortedBy { it.visto }, key = { it.id }) { pnr ->
+                // Os que faltam confirmar primeiro; anulados no fim
+                items(lista.sortedWith(compareBy({ it.anulado }, { it.visto })), key = { it.id }) { pnr ->
                     AppCard(modifier = Modifier.fillMaxWidth(), onClick = { onAbrir(pnr.id) }) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
@@ -80,12 +82,13 @@ fun PnrMotoristaScreen(
                                 Text(emReais(pnr.valorCentavos), style = MaterialTheme.typography.bodyLarge, color = TextBlack)
                                 Text(quando(pnr.criadoEm), style = MaterialTheme.typography.bodySmall, color = TextGrayLightMode)
                             }
-                            Text(
-                                if (pnr.visto) "Ciente" else "Confirmar",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (pnr.visto) StatusSuccess else StatusError
-                            )
+                            val (rotulo, cor) = when {
+                                pnr.anulado -> "Anulado" to TextGrayLightMode
+                                pnr.faltaCiente -> "Confirmar" to StatusError
+                                pnr.decisao == DecisaoPnr.DESCONTO -> "Desconto" to StatusError
+                                else -> "Ciente" to StatusSuccess
+                            }
+                            Text(rotulo, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = cor)
                             Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MeliBlue)
                         }
                     }
@@ -109,7 +112,7 @@ fun PnrDetalheScreen(baseId: String, pnrId: String, viewModel: PnrViewModel, onV
             else -> LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = bordasPnr()) {
                 item {
                     CartaoPnr(pnr) {
-                        if (!pnr.visto) {
+                        if (pnr.faltaCiente) {
                             BotaoPrincipal(
                                 texto = "Estou ciente",
                                 onClick = { viewModel.marcarCiente(baseId, pnr.id) },
@@ -124,20 +127,25 @@ fun PnrDetalheScreen(baseId: String, pnrId: String, viewModel: PnrViewModel, onV
     }
 }
 
-/** Quantidade e valor de todos os PNRs. Com onClick, é o card da tela inicial. */
+/** Quantidade e valor dos PNRs, sem os anulados. Com onClick, é o card da tela inicial. */
 @Composable
 fun TotalPnrCard(pnrs: List<Pnr>, onClick: (() -> Unit)? = null) {
-    val pendente = pnrs.any { !it.visto }
+    val ativos = pnrs.filterNot { it.anulado }
+    val desconto = ativos.filter { it.decisao == DecisaoPnr.DESCONTO }.sumOf { it.valorCentavos }
+    val pendente = ativos.any { it.faltaCiente }
     AppCard(modifier = Modifier.fillMaxWidth(), onClick = onClick) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Total de PNRs", style = MaterialTheme.typography.bodyMedium, color = TextGrayLightMode)
                 Text(
-                    "${qtdPnrs(pnrs.size)} · ${emReais(pnrs.sumOf { it.valorCentavos })}",
+                    "${qtdPnrs(ativos.size)} · ${emReais(ativos.sumOf { it.valorCentavos })}",
                     style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = TextBlack
                 )
-                Text(
-                    resumoCiencia(pnrs),
+                if (desconto > 0) {
+                    Text("Vai para desconto: ${emReais(desconto)}", style = MaterialTheme.typography.bodyMedium, color = TextBlack)
+                }
+                if (ativos.isNotEmpty()) Text(
+                    resumoCiencia(ativos),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = if (pendente) StatusError else StatusSuccess
@@ -222,18 +230,18 @@ internal fun CartaoPnr(pnr: Pnr, acoes: @Composable ColumnScope.() -> Unit) {
                     color = TextBlack,
                     modifier = Modifier.weight(1f)
                 )
-                val cor = if (pnr.visto) StatusSuccess else MeliBlue
-                Text(
-                    if (pnr.visto) "Visto" else "Enviado",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = cor,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(cor.copy(alpha = 0.10f))
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    when (pnr.decisao) {
+                        DecisaoPnr.ANULADO -> EtiquetaPnr("Anulado", TextGrayLightMode)
+                        DecisaoPnr.DESCONTO -> EtiquetaPnr("Desconto", StatusError)
+                        null -> {}
+                    }
+                    if (pnr.visto) EtiquetaPnr("Visto", StatusSuccess)
+                    else if (!pnr.anulado) EtiquetaPnr("Enviado", MeliBlue)
+                }
             }
+            pnr.devolucao?.let { AvisoDevolucao(it) }
+            if (pnr.codigoPacote.isNotBlank()) DadoPnr("Código do pacote", pnr.codigoPacote)
             DadoPnr("Cliente", pnr.clienteNome)
             DadoPnr("Contato", telefoneLegivel(pnr.clienteContato))
             DadoPnr("Endereço", pnr.clienteEndereco)
@@ -256,6 +264,36 @@ internal fun CartaoPnr(pnr: Pnr, acoes: @Composable ColumnScope.() -> Unit) {
             acoes()
         }
     }
+}
+
+@Composable
+private fun EtiquetaPnr(texto: String, cor: Color) {
+    Text(
+        texto,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = cor,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(cor.copy(alpha = 0.10f))
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+    )
+}
+
+@Composable
+internal fun AvisoDevolucao(d: DevolucaoDoPacote) {
+    Text(
+        "Este pacote tem devolução registrada por ${d.motoristaNome.ifBlank { "um motorista" }}" +
+            (if (d.data.isNotBlank()) " em ${d.data} às ${d.hora}" else "") + ".",
+        style = MaterialTheme.typography.bodyMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = TextBlack,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(MeliYellow.copy(alpha = 0.35f))
+            .padding(12.dp)
+    )
 }
 
 @Composable

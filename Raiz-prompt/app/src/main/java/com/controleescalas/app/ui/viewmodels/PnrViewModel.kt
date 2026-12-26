@@ -13,6 +13,8 @@ import androidx.lifecycle.viewModelScope
 import com.controleescalas.app.data.Repository
 import com.controleescalas.app.data.ServidorAuth
 import com.controleescalas.app.data.models.AdminMotoristaCardData
+import com.controleescalas.app.data.models.DecisaoPnr
+import com.controleescalas.app.data.models.DevolucaoDoPacote
 import com.controleescalas.app.data.models.Pnr
 import com.controleescalas.app.data.models.RascunhoPnr
 import com.controleescalas.app.data.repositories.PnrRepository
@@ -83,6 +85,18 @@ class PnrViewModel : ViewModel() {
         gravar("Não deu para confirmar. Tente de novo.", { _confirmando.update { it - pnrId } }) {
             repository.marcarCiente(baseId, pnrId)
         }
+    }
+
+    /** null desfaz a decisão */
+    fun decidir(baseId: String, pnrId: String, decisao: DecisaoPnr?) =
+        gravar("Não deu para salvar. Tente de novo.") { repository.decidir(baseId, pnrId, decisao) }
+
+    suspend fun buscarDevolucao(baseId: String, codigoPacote: String): Result<DevolucaoDoPacote?> = try {
+        Result.success(repository.buscarDevolucao(baseId, codigoPacote))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
     }
 
     fun excluir(baseId: String, pnrId: String) =

@@ -126,7 +126,7 @@ fun DriverAppScaffold(
     val statusMenu by viewModel.statusInfo.collectAsState()
     val pnrViewModel: PnrViewModel = viewModel()
     val pnrs by pnrViewModel.pnrs.collectAsState()
-    val pnrsPendentes = pnrs.orEmpty().count { !it.visto }
+    val pnrsPendentes = pnrs.orEmpty().count { it.faltaCiente }
     // Tocou na notificação de PNR: abre direto na tela
     val destino by DestinoNotificacao.pendente.collectAsState()
     val navegacaoPronta = currentRoute != null // navegar antes disso derruba o app
@@ -516,7 +516,7 @@ fun DriverHomeContent(
                         if (escalaInfo != null) {
                             StatusCard(statusInfo = statusInfo, mostrarBotoes = false)
                         }
-                        if (pnrs.isNotEmpty()) TotalPnrCard(pnrs, onPnr)
+                        if (pnrs.any { !it.anulado }) TotalPnrCard(pnrs, onPnr)
                         EscalaCompactCard(escalaInfo = escalaInfo)
                         AtalhosMotorista(
                             onQuinzena = onQuinzena,
