@@ -1,12 +1,12 @@
 {
-  "versaoCodigo": 22,
-  "versaoNome": "1.10.0-beta",
-  "apkUrl": "https://github.com/michellcosta/controle-de-escalas/releases/download/v1.10.0-beta/controle-de-escalas-1.10.0-beta.apk",
-  "sha256": "4659a36376cc15982ec950893bc330c3f286b248cfa5a7a4fdf3eb517a4c23a4",
+  "versaoCodigo": 23,
+  "versaoNome": "1.11.0-beta",
+  "apkUrl": "https://github.com/michellcosta/controle-de-escalas/releases/download/v1.11.0-beta/controle-de-escalas-1.11.0-beta.apk",
+  "sha256": "8cd5971a2d4a458e8f887f02924be23d75c8b71b001bedf279079fe468bcc176",
   "novidades": [
-    "PNR (paguei e não recebi): o admin envia os casos e o motorista confirma que está ciente",
-    "Motorista vê o total de PNRs e fala com o cliente por WhatsApp, ligação ou mapa",
-    "Admin acompanha os PNRs por modalidade ou por nome",
-    "Acesso mais seguro aos dados da transportadora"
+    "Admin pode anular um PNR ou mandar para desconto; o anulado sai do total",
+    "PNR com código do pacote: o app avisa se já existe devolução registrada",
+    "Motorista vê quanto dos PNRs vai para desconto",
+    "Filtros novos no PNR: Ativos, Desconto e Anulados"
   ]
 }
