@@ -88,7 +88,7 @@ service cloud.firestore {
       }
 
       match /location_responses/{motoristaId} {
-        allow read: if membro(baseId);
+        allow read: if equipe(baseId) || souEu(baseId, motoristaId);
         allow write: if equipe(baseId) || souEu(baseId, motoristaId);
       }
 

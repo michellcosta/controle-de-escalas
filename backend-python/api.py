@@ -1001,6 +1001,59 @@ def auth_criar_base():
         return _erro_interno("auth/criar-base", e)
 
 
+@app.route('/bases/excluir', methods=['POST'])
+def bases_excluir():
+    """
+    Body: { baseId } — só superadmin. Apaga a transportadora e TODOS os dados
+    dela. O documento da base sai por último: se algo falhar no meio, ela
+    continua na lista do app e a exclusão pode ser repetida.
+    """
+    try:
+        initialize_services()
+        decoded, err = _token_decodificado()
+        if err:
+            return jsonify(err[0]), err[1]
+        base_id = (request.get_json() or {}).get('baseId')
+        if not isinstance(base_id, str) or not base_id or '/' in base_id:
+            return jsonify({"error": "baseId inválido"}), 400
+        if _papel_confirmado(decoded, base_id) != 'superadmin':
+            return jsonify({"error": "Apenas o superadmin pode excluir uma transportadora"}), 403
+
+        db = reader.db
+        base_ref = db.collection('bases').document(base_id)
+        usuarios = [d.to_dict() or {} for d in base_ref.collection('motoristas').stream()]
+        if base_id == 'super_admin_base' or any(u.get('papel') == 'superadmin' for u in usuarios):
+            return jsonify({"error": "A base do superadmin não pode ser excluída"}), 400
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(lambda u: _revogar_de_todos_os_aparelhos(base_id, u), usuarios))
+
+        credenciais = db.collection('credenciais')
+        refs = [d.reference for d in credenciais
+                .where('__name__', '>=', credenciais.document(f"{base_id}__"))
+                .where('__name__', '<', credenciais.document(f"{base_id}__\uf8ff")).stream()]
+        for colecao in ('disponibilidades', 'quinzenas', 'feedbacks'):
+            refs += [d.reference for d in db.collection(colecao).where('baseId', '==', base_id).stream()]
+        for sub in base_ref.collections():
+            refs += list(sub.list_documents())
+        for i in range(0, len(refs), 450):
+            lote = db.batch()
+            for ref in refs[i:i + 450]:
+                lote.delete(ref)
+            lote.commit()
+
+        # O id de login_tentativas é o telefone: sai se não houver outra conta com ele
+        for telefone in {u.get('telefone') for u in usuarios if u.get('telefone')}:
+            if not _contas_por_telefone(telefone):
+                _ref_tentativas(telefone).delete()
+        base_ref.delete()
+        _papel_cache.clear()
+        print(f"🗑️ Base {base_id} excluída: {len(refs)} documentos")
+        return jsonify({"ok": True, "apagados": len(refs)}), 200
+    except Exception as e:
+        return _erro_interno("bases/excluir", e)
+
+
 def _pode_atribuir(papel_chamador: str, papel_alvo: str) -> bool:
     if papel_alvo not in PAPEIS_ATRIBUIVEIS:
         return False
@@ -1356,11 +1409,31 @@ def reset_diario():
         return _erro_interno("manutencao/reset-diario", e)
 
 
+def _motivo_para_nao_localizar(base_id: str, motorista_id: str) -> Optional[str]:
+    """A posição só pode ser pedida no dia em que o motorista está escalado e
+    antes de concluir o carregamento. None = pode consultar."""
+    base = reader.db.collection('bases').document(base_id)
+    hoje = datetime.now(FUSO_BR).strftime('%Y-%m-%d')
+    escalado = any(
+        (item.get('motoristaId') or '') == motorista_id
+        for turno in ('AM', 'PM')
+        for onda in ((base.collection('escalas').document(f"{hoje}_{turno}").get().to_dict() or {}).get('ondas') or [])
+        for item in (onda.get('itens') or [])
+    )
+    if not escalado:
+        return "não está na escala de hoje"
+    status = base.collection('status_motoristas').document(motorista_id).get().to_dict() or {}
+    if status.get('estado') == 'CONCLUIDO':
+        return "já concluiu o carregamento"
+    return None
+
+
 @app.route('/location/request', methods=['POST'])
 def location_request():
     """
-    Admin/Assistente solicita localização e ETA de um motorista.
-    Envia push silenciosa para o app do motorista.
+    Admin/Assistente solicita localização e ETA de um motorista em operação.
+    O motorista recebe um aviso visível ANTES do pedido ao app; sem aviso
+    entregue ao FCM, a posição não é pedida.
     """
     try:
         initialize_services()
@@ -1382,6 +1455,17 @@ def location_request():
         if not token_info:
             return jsonify({"error": "Motorista não encontrado ou sem FCM token"}), 404
         motorista_nome = token_info.get('nome', 'Motorista')
+        motivo = _motivo_para_nao_localizar(base_id, motorista_id)
+        if motivo:
+            return jsonify({"error": f"{motorista_nome} {motivo}. A localização só pode ser consultada durante a operação."}), 403
+        avisado, error = sender.send_to_token(
+            token=token_info['fcmToken'],
+            title="Consulta de localização",
+            body="A equipe da transportadora consultou sua distância até o galpão.",
+            data={"type": "localizacao_consultada", "baseId": base_id, "motoristaId": motorista_id}
+        )
+        if not avisado:
+            return jsonify({"error": error or "Falha ao avisar o motorista"}), 500
         # Achado 10 da auditoria: o write é merge=True — um novo pedido sobre um
         # doc 'ready' antigo mantinha distanceKm/etaMinutes VELHOS junto do
         # status pending. Nulifica para não misturar dado antigo com novo.

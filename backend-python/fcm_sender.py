@@ -202,7 +202,8 @@ class FCMSender:
     def send_silent_data_only(self, token: str, data: Dict[str, str]) -> Tuple[bool, Optional[str]]:
         """
         Envia mensagem FCM APENAS com data (silenciosa) - sem notification.
-        Usado para pedido de localização: motorista não percebe, app processa em background.
+        Usado para pedido de localização: o app processa em segundo plano. O aviso visível
+        ao motorista vai antes, em outra mensagem (ver /location/request).
 
         Args:
             token: Token FCM do dispositivo

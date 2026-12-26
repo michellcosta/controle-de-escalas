@@ -109,6 +109,96 @@ class Papeis(Base):
                 self.assertEqual(self.post('/assistente/chat', quem, corpo).status_code, 200)
 
 
+class Localizacao(Base):
+    CORPO = {'baseId': 'b1', 'motoristaId': 'm1'}
+
+    def setUp(self):
+        super().setUp()
+        api.sender.send_silent_data_only.return_value = (True, None)
+        self.hoje = api.datetime.now(api.FUSO_BR).strftime('%Y-%m-%d')
+
+    def escalar(self, dia, turno='PM'):
+        self.db.document(f'bases/b1/escalas/{dia}_{turno}').set(
+            {'data': dia, 'turno': turno, 'ondas': [{'itens': []}, {'itens': [{'motoristaId': 'm1'}]}]})
+
+    def pedir(self, quem=ADMIN):
+        return self.post('/location/request', quem, self.CORPO)
+
+    def test_so_em_operacao(self):
+        self.escalar('2020-01-01')
+        r = self.pedir()
+        self.assertEqual(r.status_code, 403)
+        self.assertIn('não está na escala de hoje', r.get_json()['error'])
+        self.escalar(self.hoje)
+        self.db.document('bases/b1/status_motoristas/m1').set({'estado': 'CONCLUIDO'})
+        self.assertIn('já concluiu', self.pedir().get_json()['error'])
+        api.sender.send_to_token.assert_not_called()
+        api.sender.send_silent_data_only.assert_not_called()
+        self.db.document('bases/b1/status_motoristas/m1').set({'estado': 'A_CAMINHO'})
+        self.assertEqual(self.pedir().status_code, 200)
+
+    def test_avisa_antes_de_pedir(self):
+        self.escalar(self.hoje, 'AM')
+        self.assertEqual(self.pedir(MOT2).status_code, 403)
+        self.assertEqual(self.pedir().status_code, 200)
+        self.assertEqual([c[0] for c in api.sender.method_calls], ['send_to_token', 'send_silent_data_only'])
+        api.sender.reset_mock()
+        api.sender.send_to_token.return_value = (False, 'x')
+        self.assertEqual(self.pedir().status_code, 500)
+        api.sender.send_silent_data_only.assert_not_called()
+
+
+class ExcluirBase(Base):
+    SA = {'v': 22, 'uid': 'uid_sa', 'sa': True, 'b': {'raiz': 'superadmin'}, 'm': {'raiz': 'sa'}}
+
+    def setUp(self):
+        super().setUp()
+        self.db.document('bases/raiz/motoristas/sa').set({'papel': 'superadmin', 'ativo': True})
+        for b in ('b1', 'b10'):  # b10: id que começa igual não pode ser afetado
+            self.db.document(f'bases/{b}').set({'nome': b})
+            self.db.document(f'bases/{b}/motoristas/m1').set(
+                {'papel': 'motorista', 'ativo': True, 'telefone': '21900000001', 'authUid': 'uid_m1'})
+            for sub in ('usuarios', 'pnrs', 'devolucoes', 'location_responses', 'escalas', 'status_motoristas', 'avisos_enviados', 'configuracao'):
+                self.db.document(f'bases/{b}/{sub}/x').set({'a': 1})
+            self.db.document(f'credenciais/{b}__m1').set({'hash': 'x'})
+            for col in ('disponibilidades', 'quinzenas', 'feedbacks'):
+                self.db.document(f'{col}/{b}_x').set({'baseId': b})
+        self.db.document('bases/b1/motoristas/m2').set(
+            {'papel': 'motorista', 'ativo': True, 'telefone': '21900000002', 'authUids': ['uid_m2', 'uid_m2b']})
+        for tel in ('21900000001', '21900000002'):
+            self.db.document(f'login_tentativas/{tel}').set({'falhas': 1})
+
+    def excluir(self, quem, base='b1'):
+        with mock.patch.object(api, '_revogar_acesso') as self.revogar:
+            return self.post('/bases/excluir', quem, {'baseId': base}).status_code
+
+    def caminhos(self, base):
+        achados = [d.path for s in self.db.document(f'bases/{base}').collections() for d in s.list_documents()]
+        for col in ('credenciais', 'disponibilidades', 'quinzenas', 'feedbacks'):
+            achados += [d.id for d in self.db.collection(col).stream() if d.id.startswith(base + '_')]
+        return achados
+
+    def test_so_superadmin(self):
+        for quem in (ADMIN, AUX, MOT1, OUTRA_BASE, ANONIMO):
+            self.assertEqual(self.excluir(quem), 403)
+        self.assertEqual(self.excluir(self.SA, 'raiz'), 400)
+        self.assertEqual(self.excluir(self.SA, 'b1/pnrs/x'), 400)
+        self.assertTrue(self.db.document('bases/raiz').collection('motoristas').document('sa').get().exists)
+        self.assertTrue(self.caminhos('b1'))
+
+    def test_apaga_tudo_so_da_base(self):
+        antes = self.caminhos('b10')
+        self.assertEqual(len(antes), 13)
+        self.assertEqual(self.excluir(self.SA), 200)
+        self.assertEqual(self.caminhos('b1'), [])
+        self.assertFalse(self.db.document('bases/b1').get().exists)
+        self.assertEqual(self.caminhos('b10'), antes)
+        self.assertTrue(self.db.document('bases/b10').get().exists)
+        self.assertTrue({'uid_m1', 'uid_m2', 'uid_m2b'} <= {c.args[0] for c in self.revogar.call_args_list})
+        self.assertEqual([d.id for d in self.db.collection('login_tentativas').stream()], ['21900000001'])
+        self.assertEqual(self.excluir(self.SA), 200)  # repetir é inofensivo
+
+
 class Pnr(Base):
     CASO = {'motoristaId': 'm1', 'valorCentavos': 12990, 'clienteNome': 'Cliente Teste',
             'clienteContato': '(21) 90000-0000', 'clienteEndereco': 'Rua A, 1'}
@@ -188,6 +278,12 @@ class Regras(Base):
         self.assertEqual([self.ler(q) for q in (AUX, MOT2, OUTRA_BASE, ANONIMO)], [403] * 4)
         self.assertEqual([self.listar(ADMIN), self.listar(MOT1, 'm1')], [200, 200])
         self.assertEqual([self.listar(MOT1), self.listar(MOT2, 'm1'), self.listar(AUX)], [403] * 3)
+
+    def test_quem_le_a_distancia(self):
+        self.db.document('bases/b1/location_responses/m1').set({'distanceKm': 1})
+        c = 'bases/b1/location_responses/m1'
+        self.assertEqual([self.ler(q, c) for q in (ADMIN, AUX, MOT1)], [200] * 3)
+        self.assertEqual([self.ler(q, c) for q in (MOT2, OUTRA_BASE, ANONIMO)], [403] * 3)
 
     def test_ciente(self):
         p, visto = 'bases/b1/pnrs/p1', {'status': 'VISTO'}
