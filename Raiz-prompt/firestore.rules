@@ -101,7 +101,8 @@ service cloud.firestore {
 
       // PNR (paguei e não recebi): tem telefone e endereço de cliente, então
       // só os admins e o motorista do caso leem. Criar é pelo backend
-      // (/pnr/criar); o motorista só confirma que está ciente, uma vez.
+      // (/pnr/criar); o motorista só confirma que está ciente, uma vez, e o
+      // admin decide se o caso foi anulado ou vai para desconto (null = em aberto).
       match /pnrs/{pnrId} {
         allow read: if admin(baseId) || souEu(baseId, resource.data.motoristaId);
         allow update: if souEu(baseId, resource.data.motoristaId) &&
@@ -109,6 +110,10 @@ service cloud.firestore {
                          resource.data.status == 'ENVIADO' &&
                          request.resource.data.status == 'VISTO' &&
                          request.resource.data.cienteEm == request.time;
+        allow update: if admin(baseId) &&
+                         soMudou(['decisao', 'decididoEm']) &&
+                         request.resource.data.decisao in ['ANULADO', 'DESCONTO', null] &&
+                         request.resource.data.decididoEm == request.time;
         allow delete: if admin(baseId);
         allow create: if false;
       }

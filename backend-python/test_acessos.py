@@ -141,6 +141,21 @@ class Pnr(Base):
             self.assertIn('Caso 2', r.get_json()['error'])
         self.assertEqual(self.docs(), [])
 
+    def test_liga_o_pacote_a_ultima_devolucao(self):
+        dev = self.db.collection('bases/b1/devolucoes')
+        dev.add({'idsPacotes': ['11111111111', '22222222222'], 'motoristaId': 'm1', 'motoristaNome': 'M1', 'data': '01/12/2026', 'hora': '10:00', 'timestamp': 1})
+        dev.add({'idsPacotes': ['11111111111'], 'motoristaId': 'm2', 'motoristaNome': 'M2', 'data': '02/12/2026', 'hora': '11:00', 'timestamp': 2})
+        dev.add({'idPacote': '33333333333', 'motoristaId': 'm1', 'motoristaNome': 'M1', 'timestamp': 3})
+        codigos = ['11111111111', '22222222222', '33333333333', '44444444444', '']
+        extras = [str(50000000000 + i) for i in range(35)]  # passa de uma consulta
+        casos = [{**self.CASO, 'codigoPacote': c} for c in codigos + extras]
+        self.assertEqual(self.post('/pnr/criar', ADMIN, self.corpo(*casos)).status_code, 200)
+        achou = {d.get('codigoPacote'): (d.get('devolucao') or {}).get('motoristaNome') for d in self.docs()}
+        self.assertEqual([achou[c] for c in codigos], ['M2', 'M1', 'M1', None, None])
+        self.assertEqual(len(achou), 40)
+        r = self.post('/pnr/criar', ADMIN, self.corpo({**self.CASO, 'codigoPacote': '123'}, envio='envio-0002'))
+        self.assertEqual(r.status_code, 400)
+
     def test_push_falhou_mas_caso_fica(self):
         api.sender.send_to_token.return_value = (False, 'x')
         r = self.post('/pnr/criar', ADMIN, self.corpo(self.CASO)).get_json()
@@ -156,7 +171,7 @@ class Regras(Base):
         return requests.get(f"{URL}/{caminho}", headers=cabecalho(quem)).status_code
 
     def gravar(self, quem, caminho, campos, hora=None):
-        w = {'update': {'name': f"{RAIZ}/{caminho}", 'fields': {k: {'stringValue': v} for k, v in campos.items()}},
+        w = {'update': {'name': f"{RAIZ}/{caminho}", 'fields': {k: {'nullValue': None} if v is None else {'stringValue': v} for k, v in campos.items()}},
              'updateMask': {'fieldPaths': list(campos)}}
         if hora:
             w['updateTransforms'] = [{'fieldPath': hora, 'setToServerValue': 'REQUEST_TIME'}]
@@ -181,6 +196,18 @@ class Regras(Base):
         self.assertEqual(self.gravar(MOT1, p, {**visto, 'valorCentavos': '0'}, 'cienteEm'), 403)
         self.assertEqual(self.gravar(MOT1, p, visto, 'cienteEm'), 200)
         self.assertEqual(self.gravar(MOT1, p, visto, 'cienteEm'), 403)  # uma vez só
+
+    def test_so_admin_decide(self):
+        p = 'bases/b1/pnrs/p1'
+        for quem in (MOT1, MOT2, AUX, OUTRA_BASE, ANONIMO):
+            self.assertEqual(self.gravar(quem, p, {'decisao': 'ANULADO'}, 'decididoEm'), 403)
+        self.assertEqual(self.gravar(ADMIN, p, {'decisao': 'ANULADO'}), 403)  # sem hora do servidor
+        self.assertEqual(self.gravar(ADMIN, p, {'decisao': 'OUTRA'}, 'decididoEm'), 403)
+        self.assertEqual(self.gravar(ADMIN, p, {'decisao': 'ANULADO', 'valorCentavos': '0'}, 'decididoEm'), 403)
+        for decisao in ('ANULADO', 'DESCONTO', None):
+            self.assertEqual(self.gravar(ADMIN, p, {'decisao': decisao}, 'decididoEm'), 200)
+        self.assertEqual(self.gravar(ADMIN, p, {'decisao': 'DESCONTO'}, 'decididoEm'), 200)
+        self.assertEqual(self.gravar(MOT1, p, {'status': 'VISTO'}, 'cienteEm'), 200)  # ainda confirma
 
     def test_criar_e_excluir(self):
         self.assertEqual(self.gravar(ADMIN, 'bases/b1/pnrs/novo', {'motoristaId': 'm1'}), 403)

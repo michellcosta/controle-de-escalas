@@ -1146,6 +1146,7 @@ STATUS_INICIAL_MSG = "Aguardando instruções"
 
 _PNR_MAX_POR_ENVIO = 50
 _regex_envio = re.compile(r'^[A-Za-z0-9-]{8,64}$')
+_regex_pacote = re.compile(r'^[0-9]{11}$')
 
 
 def _validar_caso_pnr(caso) -> Tuple[Optional[dict], Optional[str]]:
@@ -1167,15 +1168,39 @@ def _validar_caso_pnr(caso) -> Tuple[Optional[dict], Optional[str]]:
         return None, "contato do cliente inválido"
     if not endereco:
         return None, "informe o endereço"
+    # Opcional: a versão 1.10.0 do app não envia
+    codigo = str(caso.get('codigoPacote') or '').strip()
+    if codigo and not _regex_pacote.match(codigo):
+        return None, "o código do pacote deve ter 11 números"
     return {"motoristaId": motorista_id, "valorCentavos": valor, "clienteNome": cliente,
-            "clienteContato": contato, "clienteEndereco": endereco}, None
+            "clienteContato": contato, "clienteEndereco": endereco, "codigoPacote": codigo}, None
+
+
+def _devolucoes_por_pacote(base_id: str, codigos) -> dict:
+    """{codigo: última devolução registrada}. Fica gravada no PNR para valer
+    como registro mesmo que a devolução seja excluída depois."""
+    codigos = sorted({c for c in codigos if c})
+    devolucoes = reader.db.collection('bases').document(base_id).collection('devolucoes')
+    achadas = {}
+    for i in range(0, len(codigos), 30):  # limite do Firestore por consulta
+        parte = codigos[i:i + 30]
+        for doc in (*devolucoes.where('idsPacotes', 'array_contains_any', parte).stream(),
+                    *devolucoes.where('idPacote', 'in', parte).stream()):  # formato antigo
+            d = doc.to_dict() or {}
+            for codigo in set(d.get('idsPacotes') or [d.get('idPacote')]) & set(parte):
+                if (d.get('timestamp') or 0) >= (achadas.get(codigo) or {}).get('timestamp', 0):
+                    achadas[codigo] = {
+                        "motoristaId": d.get('motoristaId') or "", "motoristaNome": d.get('motoristaNome') or "",
+                        "data": d.get('data') or "", "hora": d.get('hora') or "", "timestamp": d.get('timestamp') or 0}
+    return achadas
 
 
 @app.route('/pnr/criar', methods=['POST'])
 def pnr_criar():
     """
     PNR (paguei e não recebi). Body:
-    { baseId, envioId, casos: [{ motoristaId, valorCentavos, clienteNome, clienteContato, clienteEndereco }] }
+    { baseId, envioId, casos: [{ motoristaId, valorCentavos, clienteNome, clienteContato, clienteEndereco,
+                                codigoPacote? }] }
     Só admin. Grava todos ou nenhum e avisa cada motorista uma vez.
     envioId é gerado no aparelho: repetir o mesmo envio (internet caiu, servidor
     acordando) não duplica casos nem avisos.
@@ -1209,6 +1234,7 @@ def pnr_criar():
                 return jsonify({"error": f"Caso {i}: motorista não encontrado nesta base"}), 400
             casos.append({**caso, "motoristaNome": m.get('nome') or ""})
 
+        devolvidos = _devolucoes_por_pacote(base_id, [c['codigoPacote'] for c in casos])
         pnrs = reader.db.collection('bases').document(base_id).collection('pnrs')
         lote = reader.db.batch()
         for i, caso in enumerate(casos):
@@ -1216,6 +1242,8 @@ def pnr_criar():
             lote.create(pnrs.document(f"{envio_id}_{i}"), {
                 **caso, "baseId": base_id, "status": "ENVIADO",
                 "criadoEm": firestore.SERVER_TIMESTAMP, "cienteEm": None,
+                "decisao": None, "decididoEm": None,
+                "devolucao": devolvidos.get(caso['codigoPacote']),
                 "criadoPor": (decoded.get('m') or {}).get(base_id) or "",
             })
         try:
